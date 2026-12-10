@@ -99,6 +99,9 @@ def arguments(argv):
         "--grasp-yaw-sd", type=float, default=0.0, help="rad, block yaw in hand"
     )
     parser.add_argument(
+        "--grasp-yaw-mean", type=float, default=0.0, help="rad, block yaw in hand"
+    )
+    parser.add_argument(
         "--grasp-shift-sd", type=float, default=0.0, help="m, block xy in hand"
     )
     parser.add_argument(
@@ -171,10 +174,14 @@ def main(argv=None) -> int:
         )
     )
     u = -build  # along the course, K0
-    ground = min(it.get("absolute_position", it.get("fallback_absolute_position"))[2]
-                 for it in items)
-    recessed = [it.get("absolute_position", it.get("fallback_absolute_position"))[2] > ground
-                for it in items]
+    ground = min(
+        it.get("absolute_position", it.get("fallback_absolute_position"))[2]
+        for it in items
+    )
+    recessed = [
+        it.get("absolute_position", it.get("fallback_absolute_position"))[2] > ground
+        for it in items
+    ]
     world = W.World(options, blocks, recessed, perception, elastic, rng)
     moves = Moves(options)
     seq = Sequence(world, moves, options)
@@ -192,7 +199,9 @@ def main(argv=None) -> int:
         world.attach(
             block,
             transfer_start(options, slot),
-            rng.normal(0.0, options.grasp_yaw_sd) if options.grasp_yaw_sd else 0.0,
+            rng.normal(options.grasp_yaw_mean, options.grasp_yaw_sd)
+            if options.grasp_yaw_sd
+            else options.grasp_yaw_mean,
             shift,
         )
         first = len(world.log)

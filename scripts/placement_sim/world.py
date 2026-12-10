@@ -32,6 +32,7 @@ SIZE = np.array([0.9, 0.6, 0.6])  # m, long axis = block x
 MASS = 880.0  # kg
 MU = 0.6  # block friction, Gazebo since issue 345
 SOLREF = (0.004, 1.0)  # contact time constant s, >= 2 timesteps
+LOAD_TAU = 0.3  # s, carried-load filter on the contact force
 GRIP_Z = 1.05  # m, block centre under K8 TCP: block_grip_z_offset + tcp_z_offset
 STUD_X, STUD_Y = (-0.3, 0.0, 0.3), (-0.15, 0.15)
 STUD = (0.065, 0.025, 0.05)  # half base, half top, height m; wiki concrete_block
@@ -67,7 +68,9 @@ def block_parts(studs, recess):
     the contacts.
     """
     hx, hy, hz = SIZE / 2
-    studs_on_top = [("stud", None, (x, y, hz)) for x in STUD_X for y in STUD_Y] if studs else []
+    studs_on_top = (
+        [("stud", None, (x, y, hz)) for x in STUD_X for y in STUD_Y] if studs else []
+    )
     if not (studs and recess):
         return [("box", (hx, hy, hz), (0, 0, 0))] + studs_on_top
     r, d = RECESS
@@ -202,8 +205,10 @@ class World:
         self.free_v = [m.jnt_dofadr[m.body_jntadr[b]] for b in self.bodies]
         geoms = lambda body: np.flatnonzero(m.geom_bodyid == body)  # noqa: E731
         named = lambda g: mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM, g)  # noqa: E731
-        self.hand_sets = [[g for g in geoms(self.hand) if named(g).startswith(f"hand{r}_")]
-                          for r in (0, 1)]
+        self.hand_sets = [
+            [g for g in geoms(self.hand) if named(g).startswith(f"hand{r}_")]
+            for r in (0, 1)
+        ]
         self.hand_geoms = self.hand_sets[0]
         on = np.r_[
             [name(mj.mjtObj.mjOBJ_GEOM, "ground")], *[geoms(b) for b in self.bodies]
@@ -234,6 +239,7 @@ class World:
         self.carried, self.where = None, {i: "parked" for i in self.ids}
         self.t, self.track, self.chain, self.log = 0.0, None, None, []
         self.payload, self.offset, self.watch = 0.0, np.zeros(3), None
+        self.load = 0.0  # kg carried: payload less the contact support
         self.tip_offset, self.d_p, self.d_R, self.slew_direction = (
             0.0,
             np.zeros(3),
@@ -280,7 +286,7 @@ class World:
                 np.asarray(replay.PAYLOAD_COM, float),
                 replay.PAYLOAD_BOX,
             )
-        self.payload = MASS
+        self.payload = self.load = MASS
         self._seed(q)
 
     def release(self, shift_across=0.0):
@@ -304,7 +310,12 @@ class World:
         ) = self.mount_inertial
         with self._kept():
             mj.mj_setConst(m, d)
-        self.carried, self.payload, self.where[block] = None, 0.0, "placed"
+        self.carried, self.payload, self.load, self.where[block] = (
+            None,
+            0.0,
+            0.0,
+            "placed",
+        )
 
     @contextlib.contextmanager
     def _kept(self):
@@ -339,22 +350,28 @@ class World:
 
         Controller side: rigid FK of the reported q (q6 + tip_reading_offset when the module
         has one). Truth: FK(reported) + truth_offset(reported) - FK(plant), on the grasped block.
+        At the carried load: the tip reads the boom un-bending as the block sets down (model F),
+        while the block, bearing, stays where it stands.
         """
-        q = self.plant.q
+        off = self._offset(self.load)
+        bearing = self.load < self.payload - 1.0
+        if self.carried is not None and not bearing and np.any(off != self.offset):
+            Rm = self.data.xmat[self.mount].reshape(3, 3)
+            self.model.body_pos[self.hand] = self.hand_pos + Rm.T @ off
+            self.offset = off
+
+    def _offset(self, load):
+        """Set the tip reading for `load` (kg) and return true TCP - plant TCP."""
         tip = getattr(self.elastic, "tip_reading_offset", None)
         self.d_p, self.d_R = np.zeros(3), np.eye(3)
         if tip is not None:
-            self.tip_offset = tip(dict(zip(NAMES, q)), self.payload)
+            self.tip_offset = tip(dict(zip(NAMES, self.plant.q)), load)
             p_rep, R_rep = self._fk(self.q)
             R = self.data.xmat[self.tcp].reshape(3, 3)
             self.d_p, self.d_R = p_rep - self.data.xpos[self.tcp], R_rep @ R.T
-        off = self.d_p + np.asarray(
-            self.elastic.truth_offset(dict(zip(NAMES, self.q)), self.payload), float
+        return self.d_p + np.asarray(
+            self.elastic.truth_offset(dict(zip(NAMES, self.q)), load), float
         )
-        if self.carried is not None and np.any(off != self.offset):
-            Rm = self.data.xmat[self.mount].reshape(3, 3)
-            self.model.body_pos[self.hand] = self.hand_pos + Rm.T @ off
-        self.offset = off
 
     def _fk(self, q):
         scratch = self._scratch = getattr(self, "_scratch", None) or self.mj.MjData(
@@ -400,6 +417,18 @@ class World:
             "slew_direction": self.slew_direction,
         }
 
+    def support(self):
+        """Upward contact force on the grasped block, N."""
+        m, d, mj = self.model, self.data, self.mj
+        hand, f6, fz = set(self.hand_geoms), np.zeros(6), 0.0
+        for i in range(d.ncon):
+            c = d.contact[i]
+            if c.geom1 in hand or c.geom2 in hand:
+                mj.mj_contactForce(m, d, i, f6)
+                f = c.frame.reshape(3, 3).T @ f6[:3]  # on geom2, world
+                fz += f[2] if c.geom2 in hand else -f[2]
+        return fz
+
     def boom_effort(self):
         return float(self.data.qfrc_applied[self.plant._planned_dof[1]])
 
@@ -425,7 +454,14 @@ class World:
         self.t += h
         if abs(p.dq[0]) > 2e-3:
             self.slew_direction = int(np.sign(p.dq[0]))
-        if round(self.t / h) % 10 == 0:
+        unloading = False
+        if self.carried is not None and getattr(
+            self.elastic, "tip_reading_offset", None
+        ):
+            target = np.clip(MASS - self.support() / 9.81, 0.0, MASS)
+            self.load += h / LOAD_TAU * (target - self.load)
+            unloading = self.load < MASS - 1.0  # elastic every tick while it sets down
+        if unloading or round(self.t / h) % 10 == 0:
             self._elastic()
         tcp, R = self.fk_tcp()
         pose = self.block_pose(self.carried) if self.carried else np.full(4, np.nan)
@@ -439,6 +475,7 @@ class World:
                 p.dq[PASSIVE],
                 q_ref,
                 self.boom_effort(),
+                self.load,
             ]
         )
         if self.watch is not None:
@@ -463,6 +500,7 @@ LOG = {
     "dq_u": slice(25, 27),
     "q_ref": slice(27, 32),
     "effort": 32,
+    "load": 33,
 }
 
 
