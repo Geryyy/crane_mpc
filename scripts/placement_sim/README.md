@@ -12,6 +12,14 @@ Segments: `records/analysis_2026-11-18/replay/extract_replay.py` (bag host) -> `
   per-axis dead time, stiction (sticks below a release speed, breaks free on the signed integral of u
   since sticking: slew -q1 1.6 mrad, rotator +11.5 mrad, telescope retract 9.7 mm). Each element off
   unless given; the value scales it (`--act-stick 0.5` = half breakaway) for the improvement studies.
+- `actuation.py --act-chain` — the physical chain instead: u -> Psi_1118 (`psi.py`, boom p_A from the
+  segment) -> dead time -> measured H (sp -> velocity, `hydraulics_H/curve.csv` pooled) -> lag -> lost
+  motion -> C3 (no Psi gain, no C3 dead time). Elements off unless given, value = scale:
+  `--chain-floor` (boom lowering ~3.5 mrad/s at any opening), `--chain-band` (Coulomb band x oil
+  compliance from `friction/`: slew 4.5/6.7 mrad, telescope 4.5 mm per start), `--chain-backlash`
+  (rotator 10 mrad), `--chain-hyst` (spool edge hysteresis, slew 4 sp x1e3). Study knobs:
+  `--chain-psi-step S` (step = S x H edge), `--chain-deadband S`, `--chain-compliance S`, `chain_gain`.
+  Run with `--act-chain --chain-floor --chain-band --chain-backlash`.
 - `passive.py` — tip/tilt Coulomb friction 45 / 25 N m, payload com 0.95 m below K8, start at the
   model hang plus the recorded swing.
 

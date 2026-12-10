@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""
+One 11-18 wall plan in closed loop on the placement sim (issue 363 step 1).
+
+    ./run_wall.py wall_2_1_rot90 [--seed S] [--out run.csv] [plant flags: replay.py's]
+    ./run_wall.py wall_2_1_store --act-map --act-delay --act-stick
+
+Each block starts in the jaws at its recorded 11-18 transfer start (`--segments`), hanging at
+rest; course start at plan coordinates, neighbour and bridge relative to the refined pose of
+c0_b0 (wall_plan_server). One csv row per placement: the field budget's terms measured and
+true (`sequence.budget`), counts and phase times. `--perception`/`--elastic` name the modules;
+`--perception-scale` reaches perception.configure.
+"""
+
+import argparse
+import contextlib
+import csv
+import importlib
+import io
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wire_chain"))
+
+import actuation  # noqa: E402
+import harness  # noqa: E402
+import passive  # noqa: E402
+import replay  # noqa: E402
+import world as W  # noqa: E402
+from moves import Moves  # noqa: E402
+from sequence import Sequence, budget  # noqa: E402
+
+PLANS = (
+    harness.PACKAGE.parent
+    / "concrete_block_assembly_planning"
+    / "config"
+    / "wall_plans.yaml"
+)
+RUNS = {
+    "wall_2_1_d45": "run2",
+    "wall_2_1_rot90": "run3",
+    "wall_2_1_store": "run5",
+}  # 11-18 bags
+APPROACH_LATERAL = 0.30 * np.tan(
+    np.radians(18.0)
+)  # m, wall_plan_server: height x tan(angle)
+
+
+def arguments(argv):
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--perception", default="perception_stub")
+    pre.add_argument("--elastic", default="elastic_stub")
+    known, _ = pre.parse_known_args(argv)
+    modules = (
+        importlib.import_module(known.perception),
+        importlib.import_module(known.elastic),
+    )
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("plan", choices=sorted(RUNS))
+    parser.add_argument("--perception", default="perception_stub", help="module")
+    parser.add_argument("--elastic", default="elastic_stub", help="module")
+    parser.add_argument(
+        "--mount", choices=("column", "tip"), default="column", help="lidar"
+    )
+    parser.add_argument(
+        "--measure",
+        choices=("absolute", "relative"),
+        default="absolute",
+        help="perception mode; absolute as on 11-18",
+    )
+    parser.add_argument(
+        "--perception-scale",
+        action="append",
+        default=[],
+        metavar="SOURCE=S",
+        help="perception.configure scales, e.g. noise=0.5",
+    )
+    parser.add_argument("--out", type=Path, help="csv; default <plan>_s<seed>.csv")
+    parser.add_argument(
+        "--segments",
+        type=Path,
+        default=Path.home() / "cbs_replay_1118",
+        help="extract_replay npz, for the transfer start poses",
+    )
+    parser.add_argument(
+        "--no-studs",
+        dest="studs",
+        action="store_false",
+        help="plain boxes, as the Gazebo model",
+    )
+    parser.add_argument("--slow-down", type=float, default=1.0, help="BT run pace")
+    parser.add_argument(
+        "--grasp-yaw-sd", type=float, default=0.0, help="rad, block yaw in hand"
+    )
+    parser.add_argument(
+        "--grasp-shift-sd", type=float, default=0.0, help="m, block xy in hand"
+    )
+    parser.add_argument(
+        "--release-shift",
+        type=float,
+        default=0.0,
+        help="m along the jaw axis when the jaws open",
+    )
+    harness.add_arguments(parser)
+    actuation.add_arguments(parser)
+    passive.add_arguments(parser)
+    parser.set_defaults(payload_mass=None, payload_com=None)
+    options = parser.parse_args(argv)
+    options.seed = 0 if options.seed is None else options.seed
+    return options, modules
+
+
+def transfer_start(options, slot):
+    run = RUNS[options.plan]
+    path = sorted(options.segments.glob(f"*-{run}_{slot}_transfer.npz"))
+    if not path:
+        raise SystemExit(f"no transfer segment for {run} {slot} in {options.segments}")
+    with contextlib.redirect_stdout(io.StringIO()):
+        return replay.load_segment(path[0])["q"][0]
+
+
+def unit(x):
+    return np.asarray(x, float) / np.linalg.norm(x)
+
+
+def targets(item, previous, placed):
+    """wall_plan_server: target (world xyz), block yaw, approach xy for one plan item."""
+    yaw = np.radians(item.get("yaw_deg", 0.0))
+    if "absolute_position" in item:
+        position = np.asarray(item["absolute_position"], float)
+    else:
+        ref_item, (rx, ry, rz, ryaw) = placed[item["relative_to_world_model"]]
+        ref_yaw = np.radians(ref_item.get("yaw_deg", 0.0))
+        dyaw = W.wrap(ryaw - ref_yaw, np.pi)  # block is 180 deg symmetric
+        c, s = np.cos(dyaw), np.sin(dyaw)
+        o = item["offset"]
+        position = np.array(
+            [rx + c * o[0] - s * o[1], ry + s * o[0] + c * o[1], rz + o[2]]
+        )
+        yaw = W.wrap(ryaw + yaw - ref_yaw)
+    plan_position = np.asarray(
+        item.get("absolute_position", item.get("fallback_absolute_position"))
+    )
+    approach = position[:2].copy()
+    if previous is not None and abs(plan_position[2] - previous[2]) < 1e-3:
+        approach += APPROACH_LATERAL * unit(plan_position[:2] - previous[:2])
+    return position, yaw, approach, plan_position
+
+
+def main(argv=None) -> int:
+    options, (perception, elastic) = arguments(argv)
+    rng = np.random.default_rng(options.seed)
+    if hasattr(perception, "configure"):
+        scales = {
+            k: float(v) for k, v in (s.split("=") for s in options.perception_scale)
+        }
+        perception.configure(scales or None, options.seed)
+    plan = yaml.safe_load(PLANS.read_text())["wall_plans"][options.plan]
+    items = plan["sequence"]
+    blocks = [plan["block_bindings"][it["id"]] for it in items]
+    build = unit(
+        np.subtract(
+            items[1]["fallback_absolute_position"][:2],
+            items[0]["absolute_position"][:2],
+        )
+    )
+    u = -build  # along the course, K0
+    ground = min(it.get("absolute_position", it.get("fallback_absolute_position"))[2]
+                 for it in items)
+    recessed = [it.get("absolute_position", it.get("fallback_absolute_position"))[2] > ground
+                for it in items]
+    world = W.World(options, blocks, recessed, perception, elastic, rng)
+    moves = Moves(options)
+    seq = Sequence(world, moves, options)
+    started, rows, placed, previous = time.perf_counter(), [], {}, None
+    for item, block in zip(items, blocks):
+        slot = item["id"]
+        T_w, yaw_w, A_w, previous_next = targets(item, previous, placed)
+        previous = previous_next
+        T, A, yaw = W.to_k0(T_w), W.to_k0(A_w), W.wrap(yaw_w + np.pi)
+        shift = (
+            rng.normal(0.0, options.grasp_shift_sd, 2)
+            if options.grasp_shift_sd
+            else (0, 0)
+        )
+        world.attach(
+            block,
+            transfer_start(options, slot),
+            rng.normal(0.0, options.grasp_yaw_sd) if options.grasp_yaw_sd else 0.0,
+            shift,
+        )
+        first = len(world.log)
+        ev = seq.place(block, T, yaw, A)
+        row = {
+            "plan": options.plan,
+            "seed": options.seed,
+            "slot": slot,
+            "block": block,
+            "kind": {"c0_b0": "start", "c0_b1": "neighbour", "c1_b0": "bridge"}[slot],
+            "status": ev["status"],
+            "r_k0_m": round(float(np.hypot(*T[:2])), 3),
+            "target_x": T_w[0],
+            "target_y": T_w[1],
+            "target_z": T_w[2],
+        }
+        row.update(budget(ev, world.log[first:], T, yaw, A, u))
+        if "refine" in ev:
+            R = ev["refine"]
+            placed[slot] = (item, (*W.to_world(R[:3]), W.wrap(R[3] - np.pi)))
+            row["truth"] = ev["truth"]
+            if slot == "c0_b1" and "c0_b0" in placed:
+                b0 = next(r for r in rows if r["slot"] == "c0_b0")
+                row["pitch_m"] = float((R[:2] - b0["refine"][:2]) @ u)
+                row["pitch_true_m"] = float((ev["truth"][:2] - b0["truth"][:2]) @ u)
+            row["refine"] = R
+        rows.append(row)
+        print(
+            f"{slot} {block} {ev['status']}: "
+            + " ".join(
+                f"{k} {row[k]:+.0f}"
+                for k in row
+                if k.endswith(("along_mm", "cross_mm"))
+                and k[0] in "bcdef"
+                and "_first" not in k
+            ),
+            flush=True,
+        )
+        if ev["status"] != "ok":
+            break
+    wall = time.perf_counter() - started
+    print(f"{world.t:.0f} s simulated in {wall:.0f} s, x{world.t / wall:.1f} real time")
+    out = options.out or Path(f"{options.plan}_s{options.seed}.csv")
+    keys = list(
+        dict.fromkeys(k for r in rows for k in r if k not in ("refine", "truth"))
+    )
+    with out.open("w", newline="") as f:
+        writer = csv.DictWriter(f, keys, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(
+            {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()}
+            for r in rows
+        )
+    print(f"-> {out}")
+    return (
+        0 if all(r["status"] == "ok" for r in rows) and len(rows) == len(items) else 1
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

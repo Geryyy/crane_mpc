@@ -1,0 +1,373 @@
+"""
+Place sequence of the 18 Nov tree (concrete_block_behavior_tree fcb6834) on the sim world.
+
+The block starts in the jaws at the recorded transfer start (pick and loaded lift not run).
+Transfer (planner, JTC with C3 feed-forward) -> descent to place_z + 0.75 over the approach
+point -> in-air loop (<= 4 passes, exit < 3 cm, off += miss / pass) -> entry a (down to
+place_z + 0.35) -> entry b (level, 9.75 cm) -> re-fly <= 2x while > 2 cm short -> hold on
+the measured pose -> set-down stroke until load-off (one re-entry after a high stop) ->
+release -> empty lift -> lidar refine. Every move ends on the settle gate. A failed place
+ends the wall (no retry from the transfer). K0 throughout; targets are block centres.
+"""
+
+import numpy as np
+from moves import A2B_TCP_Z
+from world import GRIP_Z, LOG, PLANNED, LoadOff, wrap
+
+WITHIN = 0.03  # m, in-air exit
+REFLY = 0.02  # m short along the entry
+HEIGHT_BAND = 0.20  # m, in-air height gate
+SETTLE_TIMEOUT = 60.0  # s
+LIFT_SD = 3.0  # subtree_lift: slow_down x3
+TD_SCALE = 4.4  # stroke slow_down, SubTreePlaceFinish
+JAWS_S = 1.9  # s, q9 0.15 m at 0.10 m/s, 0.25 m/s^2
+
+
+class PlaceFailed(Exception):
+    pass
+
+
+class Sequence:
+    def __init__(self, world, moves, options):
+        self.w, self.mv, self.o = world, moves, options
+        self.sd = options.slow_down
+
+    # --- primitives --------------------------------------------------------
+
+    def run(self, seconds, until=None):
+        end = self.w.t + seconds
+        while self.w.t < end - 1e-9:
+            self.w.tick()
+            if until is not None and until():
+                return True
+        return False
+
+    def execute(self, traj, watch=None, linger=0.0):
+        """Play a trajectory; with a watch, stop on load-off. Returns the watch state or None."""
+        times, q, dq, *eff = traj
+        self.w.watch = watch
+        hit = lambda: watch.state is not None  # noqa: E731
+        try:
+            if watch is not None:
+                self.run(0.6)  # still while the gate takes its reference
+            self.w.go(
+                times,
+                q[:, PLANNED],
+                dq[:, PLANNED],
+                eff[0][:, PLANNED] if eff else None,
+            )
+            if self.run(self.w.track.end - self.w.t + linger, hit if watch else None):
+                self.w.stop()
+            return None if watch is None else watch.state
+        finally:
+            self.w.watch = None
+
+    def settle(self, bound, hold_s):
+        """Wait for max |dq tip, tilt| <= bound over hold_s, JTC holding."""
+        since = [self.w.t]
+
+        def calm():
+            if np.abs(self.w.plant.dq[[4, 5]]).max() > bound:
+                since[0] = self.w.t
+            return self.w.t - since[0] >= hold_s
+
+        ok = self.run(SETTLE_TIMEOUT, calm)
+        self.ev["settle_timeouts"] += not ok
+
+    def measure(self, block, window):
+        """Mean of the perception over `window` s at 10 Hz, JTC holding; no detection fails."""
+        w, out = self.w, []
+        for _ in range(max(1, int(round(window / 0.1)))):
+            self.run(0.1)
+            m = w.perception.measure_block(
+                w, block, w.crane_state(), self.o.mount, self.o.measure
+            )
+            if m is not None:
+                out.append(m)
+        if not out:
+            raise PlaceFailed("no detection")
+        out = np.array(out)
+        out[:, 3] = out[0, 3] + wrap(out[:, 3] - out[0, 3])
+        return out.mean(axis=0)
+
+    def descend(self, xy, z):
+        """SubTreeDescendTo, loaded: grip move watched for load-off, then the settle gate."""
+        traj = self.mv.grip(self.w.q, np.r_[xy, z], self.tool_yaw, gt_descend, self.sd)
+        if traj is None:
+            raise PlaceFailed("descend IK")
+        self.cmds.append((self.w.t, np.asarray(xy, float).copy()))
+        state = self.execute(traj, LoadOff(self.T[2], max_above=-1.0, floor=10.0))
+        if state is None:
+            self.settle(0.05, 2.7)
+        return state
+
+    def lift(self, loaded):
+        traj = self.mv.grip(self.w.q, None, self.tool_yaw, gt_lift, self.sd * LIFT_SD)
+        if traj is None:
+            raise PlaceFailed("lift IK")
+        self.execute(traj)
+        self.settle(0.1, 2.7 if loaded else 0.3)
+
+    def phase(self, name):
+        self.ev["phases"].append((name, self.w.t))
+
+    # --- the place subtree ---------------------------------------------------
+
+    def place(self, block, T, yaw, A):
+        """Place `block` at T (K0 xyz) with block yaw `yaw` via approach A (xy). Returns events."""
+        self.T, self.A = np.asarray(T, float), np.asarray(A, float)[:2]
+        R = self.w.fk_tcp()[1]
+        now = np.arctan2(R[1, 1], R[0, 1])  # phi_tool: jaw (TCP y) heading
+        self.tool_yaw = now + wrap(yaw + np.pi / 2 - now, np.pi)  # OptimizeTargetAngle
+        self.block, self.cmds = block, []
+        ev = self.ev = {
+            "block": block,
+            "phases": [],
+            "passes": [],
+            "steps": [],
+            "early": 0,
+            "n_pass": 0,
+            "n_refly": 0,
+            "n_entries": 0,
+            "settle_timeouts": 0,
+            "status": "ok",
+            "t0": self.w.t,
+        }
+        try:
+            self._place()
+        except PlaceFailed as why:
+            ev["status"] = str(why)
+        ev["cmds"], ev["t1"] = self.cmds, self.w.t
+        return ev
+
+    def _place(self):
+        w, ev, T, A = self.w, self.ev, self.T, self.A
+        self.phase("transfer")
+        a2b = np.r_[A, A2B_TCP_Z - GRIP_Z]
+        self.execute(self.mv.a2b(w.q, w.plant.dq[[4, 5]], a2b, self.tool_yaw))
+        self.settle(0.05, 2.7)
+        self.phase("approach")
+        off = np.zeros(2)
+        z_wp = T[2] + 0.75
+        if self.descend(A + off, z_wp) is not None:
+            return self.early_contact()
+        within = False
+        for k in range(1, 5):
+            m0 = w.t
+            meas = self.measure(self.block, 2.7)
+            miss, ev["n_pass"] = A - meas[:2], k
+            ev["passes"].append((m0, w.t, meas, miss.copy()))
+            if z_wp - meas[2] >= HEIGHT_BAND:
+                raise PlaceFailed("in-air height")
+            if np.hypot(*miss) < WITHIN:
+                within = True
+                break
+            off = off + miss / k
+            if self.descend(A + off, z_wp) is not None:
+                return self.early_contact()
+        if not within:
+            m0 = w.t
+            meas = self.measure(self.block, 2.7)
+            ev["passes"].append((m0, w.t, meas, A - meas[:2]))
+            if np.hypot(*(A - meas[:2])) >= WITHIN:
+                raise PlaceFailed("in-air final miss")
+        ev["within"] = ev["passes"][-1]
+        ev["wp_cmd"] = self.cmds[-1][1]
+        self.off = off
+        self.phase("entry")
+        if self.entry() is not None:
+            return self.early_contact()
+        self.phase("stroke")
+        state = self.stroke()
+        if state == "early":
+            ev["early"] += 1
+            self.lift(loaded=True)
+            self.phase("entry")
+            if self.entry() is not None:
+                raise PlaceFailed("re-entry met something")
+            self.phase("stroke")
+            state = self.stroke()
+        if state != "landed":
+            raise PlaceFailed(f"stroke {state}")
+        self.release()
+
+    def entry(self):
+        """SubTreePlaceEntry; returns a load-off state if a descent met something."""
+        T, A, off, ev = self.T, self.A, self.off, self.ev
+        ev["n_entries"] += 1
+        ev["steps"] = []
+        z = T[2] + 0.35
+        if (s := self.descend(A + off, z)) is not None:
+            return s
+        t0 = self.w.t
+        if (s := self.descend(T[:2] + off, z)) is not None:
+            return s
+        ev["steps"].append({"t0": t0, "t": self.w.t, "cmd": T[:2] + off, "meas": None})
+        self.dz = T[:2] + off
+        if np.hypot(*(A - T[:2])) < 0.01:  # course start or bridge: no face to hold
+            return None
+        off_b = np.zeros(2)
+        for _ in range(2):
+            m0 = self.w.t
+            meas = self.measure(self.block, 2.7)
+            ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
+            short = (T[:2] - meas[:2]) @ (T[:2] - A)
+            if not (short > 0 and short**2 > REFLY**2 * np.sum((T[:2] - A) ** 2)):
+                break
+            off_b = np.clip(off_b + 0.7 * (T[:2] - meas[:2]), -0.03, 0.03)
+            t0 = self.w.t
+            ev["n_refly"] += 1
+            if (s := self.descend(T[:2] + off + off_b, z)) is not None:
+                return s
+            ev["steps"].append(
+                {"t0": t0, "t": self.w.t, "cmd": T[:2] + off + off_b, "meas": None}
+            )
+        m0 = self.w.t
+        meas = self.measure(self.block, 0.5)
+        ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
+        self.dz = meas[:2] + off
+        return None
+
+    def stroke(self):
+        """SubTreeTouchdownStroke: straight down to place_z - 0.20 until load-off."""
+        T = self.T
+        traj = self.mv.grip(
+            self.w.q,
+            np.r_[self.dz, T[2] - 0.20],
+            self.tool_yaw,
+            gt_descend,
+            self.sd * TD_SCALE,
+        )
+        if traj is None:
+            raise PlaceFailed("stroke IK")
+        self.cmds.append((self.w.t, self.dz.copy()))
+        state = self.execute(
+            traj, LoadOff(T[2], max_above=0.10, floor=0.25), linger=10.0
+        )
+        if state in ("landed", "early"):
+            self.ev["t_lo"] = self.w.t
+        return state or "timeout"
+
+    def early_contact(self):
+        """SubTreeEarlyContact: release on the spot when within 5 cm / 0.3 m, else fail."""
+        self.ev["early"] += 1
+        meas = self.measure(self.block, 0.5)
+        if np.hypot(*(self.T[:2] - meas[:2])) < 0.05 and abs(self.T[2] - meas[2]) < 0.3:
+            self.ev["t_lo"] = self.w.t
+            return self.release()
+        self.lift(loaded=True)
+        raise PlaceFailed("early contact off target")
+
+    def release(self):
+        self.phase("release")
+        self.ev["t_release"] = self.w.t
+        self.w.release(self.o.release_shift)
+        self.run(JAWS_S)
+        self.lift(loaded=False)
+        self.phase("refine")
+        self.ev["refine"] = self.measure(self.block, 0.1)
+        self.ev["truth"] = self.w.block_pose(self.block)
+        self.ev["t_refine"] = self.w.t
+        self.phase("done")
+
+
+gt_descend, gt_lift = 1, 4  # grip_trajectory phases
+
+
+def budget(ev, log, T, yaw_t, A, u):
+    """
+    Return the field budget's terms (budget18.analyse) for one placement, measured and true.
+
+    mm, mrad. Measured: lidar where the tree measured, rigid FK x the in-air grasp offset
+    elsewhere.
+    True: the simulated block over the same windows.
+    """
+    L = np.asarray(log)
+    t = L[:, LOG["t"]]
+    v = np.array([-u[1], u[0]])
+    out = {
+        k: ev[k] for k in ("n_pass", "n_refly", "n_entries", "early", "settle_timeouts")
+    }
+    out["early_contacts"] = out.pop("early")
+    if "within" not in ev:
+        return out
+
+    def rows(t1, t2):
+        i, j = np.searchsorted(t, t1), np.searchsorted(t, t2)
+        return slice(i, max(j, i + 1))
+
+    def mean(col, t1, t2):
+        return L[rows(t1, t2), col].mean(axis=0)
+
+    m0, m1, meas, _ = ev["within"]
+    s = rows(m0, m1)
+    Rt = L[s, LOG["R"]].reshape(-1, 3, 3)
+    cap = np.mean([R.T @ (meas[:3] - p) for R, p in zip(Rt, L[s, LOG["tcp"]])], axis=0)
+
+    def est(t1, t2):
+        s = rows(t1, t2)
+        R = L[s, LOG["R"]].reshape(-1, 3, 3)
+        return (L[s, LOG["tcp"]] + R @ cap).mean(axis=0)[:2]
+
+    def blk(t1, t2):
+        return mean(LOG["block"], t1, t2)[:2]
+
+    def put(name, x):
+        out[f"{name}_along_mm"], out[f"{name}_cross_mm"] = 1e3 * (x @ u), 1e3 * (x @ v)
+
+    tcp_wp, cmd_wp, blk_wp = mean(LOG["tcp"], m0, m1)[:2], ev["wp_cmd"], meas[:2]
+    b, b_t = meas[:2] - A, blk(m0, m1) - A
+    put("b", b)
+    put("b_true", b_t)
+    out["yaw_inhand_mrad"] = 1e3 * wrap(
+        meas[3] - np.arctan2(Rt[-1][1, 0], Rt[-1][0, 0]), np.pi
+    )
+
+    def split(step):
+        tm = step.get("tm", step["t"])
+        P = step["meas"][:2] if step["meas"] is not None else est(tm - 0.5, tm)
+        tcp = mean(LOG["tcp"], tm - 0.6, tm)[:2]
+        c = P - (T[:2] + b)
+        sh = (tcp - step["cmd"]) - (tcp_wp - cmd_wp)
+        hg = (P - tcp) - (blk_wp - tcp_wp)
+        return P, tm, {"c": c, "c_short": sh, "c_hang": hg, "c_cmd": c - sh - hg}
+
+    steps = ev["steps"]
+    if steps:
+        for k, x in split(steps[0])[2].items():
+            put(f"{k}_first", x)
+        P, tm, terms = split(steps[-1])
+        for k, x in terms.items():
+            put(k, x)
+        P_t = blk(tm - 0.5, tm)
+        put("c_true", P_t - (T[:2] + b_t))
+        q, q_ref = L[:, LOG["q"]], L[:, LOG["q_ref"]]
+        i = min(np.searchsorted(t, steps[-1]["t"]), len(t) - 1)
+        out["slew_err_end_b_mrad"] = 1e3 * (q[i, 0] - q_ref[i, 0])
+    if "t_lo" in ev and steps:
+        lo = ev["t_lo"]
+        Ppre, Ppre_t = est(lo - 3, lo - 1), blk(lo - 3, lo - 1)
+        put("d", Ppre - P)
+        put("d_true", Ppre_t - P_t)
+        j = np.searchsorted(t, lo - 1)
+        out["slew_err_before_lo_mrad"] = 1e3 * (q[j, 0] - q_ref[j, 0])
+        Plo = est(lo - 0.05, lo + 0.05)
+        put("e_td", Plo - Ppre)
+        if "refine" in ev:
+            R, Rtrue = ev["refine"], ev["truth"]
+            put("e_lidar", R[:2] - Plo)
+            put("e", R[:2] - Ppre)
+            put("e_true", Rtrue[:2] - Ppre_t)
+            put("f", R[:2] - T[:2])
+            put("f_true", Rtrue[:2] - T[:2])
+            out["f_z_mm"], out["f_z_true_mm"] = (
+                1e3 * (R[2] - T[2]),
+                1e3 * (Rtrue[2] - T[2]),
+            )
+            out["yaw_f_mrad"] = 1e3 * wrap(R[3] - yaw_t, np.pi)
+            out["yaw_f_true_mrad"] = 1e3 * wrap(Rtrue[3] - yaw_t, np.pi)
+    marks = ev["phases"]
+    for (name, a), (_, b_) in zip(marks[:-1], marks[1:]):
+        out[f"t_{name}_s"] = out.get(f"t_{name}_s", 0.0) + b_ - a
+    out["t_cycle_s"] = ev["t1"] - ev["t0"]
+    return out

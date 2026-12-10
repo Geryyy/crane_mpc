@@ -92,6 +92,7 @@ def load_segment(path):
             k: np.atleast_1d(np.asarray(v, float)).tolist() for k, v in events.items()
         },
         "payload": float(raw["payload"]) if "payload" in raw else 0.0,
+        "p_A": np.asarray(raw["p_A"], float)[:, 1] if "p_A" in raw else None,  # bar, boom
         "truck": np.asarray(raw["q"], float)[:, truck].mean(axis=0) if len(truck) == 2 else None,
     }
 
@@ -129,9 +130,12 @@ def replay(segment, options):
         tau=plant.h_eff, u=dq[0, PLANNED]
     )  # moving start = steady flow
     sim_q, sim_dq = np.empty_like(q), np.empty_like(dq)
+    observe = getattr(chain.actuator, "observe", None)  # boom p_A for Psi, chain only
     for i in range(len(t)):
         sim_q[i], sim_dq[i] = plant.q, plant.dq
         if i + 1 < len(t):
+            if observe is not None and segment["p_A"] is not None:
+                observe(segment["p_A"][i])
             plant.drive(chain.actuator, chain.psi.apply(u[i]), t[i + 1] - t[i])
     wrap = np.zeros(q.shape[1], bool)
     wrap[PLANNED] = plant.continuous_axes  # rotator
@@ -328,6 +332,15 @@ def main(argv=None) -> int:
                 "act_delay",
                 "act_stick",
                 "act_params",
+                "act_chain",
+                "chain_psi",
+                "chain_psi_step",
+                "chain_deadband",
+                "chain_hyst",
+                "chain_floor",
+                "chain_band",
+                "chain_compliance",
+                "chain_backlash",
                 "passive_friction",
                 "passive_damping",
                 "passive_armature",

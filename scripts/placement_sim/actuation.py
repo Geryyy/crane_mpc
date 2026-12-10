@@ -3,7 +3,7 @@ Measured actuator layer between the JTC output `u` and C3 (issue 363 step 0/1).
 
     u -> static map -> per-axis dead time -> stiction -> C3 (or `--plant hyd`)
 
-Each element is off unless its flag is given; the flag's value scales it:
+Empirical (94003ca), each element off unless its flag is given; the flag's value scales it:
 `--act-map S` (gain deviation from 1 x S), `--act-delay S` (dead times x S),
 `--act-stick S` (breakaway thresholds x S). `--act-params FILE` overrides the
 tables below by key. The map replaces PsiGain and the delay replaces C3's own
@@ -15,12 +15,31 @@ sticks again when the command falls below the release speed or reverses. Open
 loop that sum is the analogue of the JTC error the PI winds into `u` during a
 stall (11-18 -theta1: signed int u from stop to onset p50 1.6 mrad,
 `slew_target.md` 1.2 for the error itself).
+
+Chain (`--act-chain S`, exclusive with the above): the physical command chain
+
+    u -> Psi (deployed table) -> sp, dead time -> H (sp -> joint velocity) -> lag -> C3
+
+H is the measured static valve curve (`records/analysis_2026-11-18/replay/hydraulics_H/
+curve.csv`, 11-16 + 11-18 pooled, campaign above, isotonic), x S. C3 runs without Psi gain and
+dead time. Study knobs in hydraulic terms: `--chain-psi` table, `--chain-psi-step` (step at
+u = 0+ set to S x H edge), `--chain-deadband` (H edges x S), H gains via `--act-params`
+`chain_gain`. Dynamic elements (`records/analysis_2026-11-18/friction/`), off unless given,
+value = scale:
+`--chain-hyst`: spool edge hysteresis; with |sp| falling H reads up to `chain_hyst` further open.
+`--chain-floor`: flow at the spool edge the static bins miss (stuck column there reads v = 0):
+H >= v from sp up; boom lowering delivers ~3.5 mrad/s at any opening.
+`--chain-band`: Coulomb band x oil compliance = lost motion. The H flow first compresses oil
+until the pressure crosses the band (breakaway = running pressure), then moves the joint; a
+reversal crosses the whole band. Closed valve: pressure relaxes to rest. `--chain-compliance S`
+scales the compliance. `--chain-backlash`: rotator gear play, total travel.
 """
 
 import copy
 import json
 
 import numpy as np
+import psi
 
 AXES = ("sw", "ha", "ka", "sa", "ro")
 #: |u| rad/s (m/s telescope) at the static-map bin centres
@@ -48,6 +67,59 @@ DEFAULTS = {
     "breakaway_negative": {"sw": 0.0016, "sa": 0.0097, "ro": 0.0},
     "release": {"sw": 0.0005, "sa": 0.0005, "ro": 0.0005},  # |u| rad/s (m/s) below which it sticks
 }
+CHAIN = {
+    # H x1e3: |sp| -> |v| rad/s (m/s telescope), per axis and direction
+    "sw+": ((0, 0.6442, 1.397, 2.403, 4.16, 5.796, 7.819, 10.62, 13.73, 17.87, 24.16, 27.87, 48.79,
+            68.12, 92.14, 131.9, 200.5, 349.6, 592.8),
+            (0, 0.3533, 0.4811, 0.4811, 0.504, 0.504, 1.2, 1.325, 1.325, 5.067, 13.94, 15.34, 41.15,
+            60.56, 77.63, 106.6, 164.7, 295.6, 498.8)),
+    "sw-": ((0, 0.7496, 1.524, 2.573, 4.008, 6.864, 7.349, 9.753, 12.57, 16.5, 25, 31.08, 46.09,
+            65.04, 96.99, 133.3, 191.2, 357.3, 597.1),
+            (0, 0.1051, 0.1051, 0.1051, 0.1051, 0.1051, 0.2296, 0.3806, 1.217, 9.873, 20.71, 31.98,
+            43.89, 61.12, 81.82, 118.5, 165.9, 314.5, 526.6)),
+    "ha+": ((0, 6.32, 8.104, 11.5, 15.78, 28, 35.15, 47.21, 61.47, 83.73, 135.8, 173.3, 265.1,
+            370.7, 671.6, 950.5),
+            (0, 0.7724, 1.481, 2.794, 11.25, 15.85, 19.03, 22.16, 27.05, 31.16, 39.77, 47.68, 71.06,
+            93.3, 182.4, 254.6)),
+    "ha-": ((0, 1.235, 2.575, 5.226, 12.54, 16.69, 19.94, 27.48, 33.74, 45.72, 56.65, 80.59, 106.1,
+            159.1, 216.7, 386.1, 600, 912.2),
+            (0, 3.514, 3.514, 27.33, 35.78, 42.99, 51.2, 51.98, 51.98, 51.98, 51.98, 63.18, 72.8,
+            92.03, 108, 141.4, 189.1, 281.3)),
+    "ka+": ((0, 30.29, 42.21, 61.38, 79.97, 100.7, 133.5, 169.4, 220, 291.4, 428.7, 577.5, 925.6),
+            (0, 1.463, 2.419, 3.769, 6.138, 8.63, 13.43, 16.87, 24.19, 31.69, 59.05, 106.1, 272.6)),
+    "ka-": ((0, 140.7, 182.5, 228.7, 314.1, 439.2, 621, 897.2),
+            (0, 15.43, 19.74, 26.53, 33.33, 49.77, 118.8, 263.6)),
+    "sa+": ((0, 0.6741, 1.065, 3.257, 5.329, 8.327, 10.85, 12.22, 17.46, 22.83, 29.13, 45.02, 68.4,
+            90.63, 129.3, 212.3, 281.3, 552.4),
+            (0, 0, 0, 0, 0, 11.04, 17.39, 18.85, 22.84, 23.51, 25.36, 37.88, 43.09, 48.68, 65.26,
+            85.6, 112.5, 239.8)),
+    "sa-": ((0, 0.7256, 1.703, 2.518, 4.119, 5.964, 8.383, 12.75, 18.54, 22.43, 27.35, 44.31, 61.11,
+            80.25, 108.2, 183.6, 324.7, 541.2),
+            (0, 0, 0.04826, 15.22, 24.9, 28.49, 33.94, 43.31, 49.93, 54.74, 58.86, 85.45, 99.79,
+            112.2, 129.1, 169, 214.8, 317.7)),
+    "ro+": ((0, 3.312, 4.261, 5.753, 7.88, 10.31, 12.55, 16.47, 21.33, 31.28, 39.34, 59.92, 83.38,
+            114.6, 195.8, 267.6, 535.1),
+            (0, 0.02937, 0.02937, 0.1591, 0.1591, 0.2387, 0.2387, 0.2387, 54.45, 72.01, 75.77, 177,
+            226.9, 310.1, 552.2, 754.5, 1607)),
+    "ro-": ((0, 3.406, 4.046, 8.145, 10.94, 13.08, 18.83, 21.96, 32, 43.34, 60.38, 91.52, 109.3,
+            174.2, 271.5, 543),
+            (0, 0, 0.3532, 3.034, 37.66, 37.66, 37.66, 83.78, 83.78, 134.3, 193.4, 269.9, 346.6,
+            549.3, 831.3, 1667)),
+    "chain_gain": {**{a: (1.0, 1.0) for a in AXES}, "ka": (1.05, 1.05)},  # (+, -) x H
+    "chain_dead_time_s": {"sw": 0.10, "ha": 0.05, "ka": 0.0, "sa": 0.12, "ro": 0.09},  # on sp
+    "chain_lag_s": {"sw": 0.10, "ha": 0.15, "ka": 0.10, "sa": 0.06, "ro": 0.15},  # after H
+    "chain_hyst": {"sw": 4.0},  # sp x1e3, falling vs rising
+    # (+, -) (sp, v) x1e3; slew - (6.5, 1.5), the -theta1 build-up flow, drifts the replay
+    "chain_floor": {"ha": (None, (0.0, 3.5))},
+    "chain_band": {"sw": (1654.0, 1183.0), "sa": (10330.0, 10330.0)},  # N m (N) to move +, -
+    "chain_compliance": {"sw": (2.69e-6, 5.65e-6), "sa": (0.44e-6, 0.44e-6)},  # rad/N m, m/N
+    "chain_relax_s": {"sw": 1.0, "sa": 1.0},  # closed valve: pressure back to rest
+    "chain_backlash": {"ro": 0.01},  # rad, total
+    "chain_p_A": {"ha": 160.0},  # bar, boom p_A when the segment has none
+}
+DEFAULTS.update(CHAIN)
+EDGE_V = 0.002  # rad/s (m/s): H deadband edge = sp where H reaches this
+MOVING_V = 0.0005  # rad/s (m/s): a start faster than this begins at the band edge
 
 
 def add_arguments(parser) -> None:
@@ -59,6 +131,18 @@ def add_arguments(parser) -> None:
                            metavar="SCALE", help=what)
     group.add_argument("--act-params", default=None, metavar="JSON",
                        help="file or inline json overriding the tables by key")
+    group.add_argument("--act-chain", type=float, nargs="?", const=1.0, default=None,
+                       metavar="SCALE", help="u -> Psi -> H -> C3 instead; value = H gain")
+    group.add_argument("--chain-psi", choices=("1118", "1116"), default="1118")
+    group.add_argument("--chain-psi-step", type=float, default=None, metavar="SCALE",
+                       help="Psi step at u = 0+ set to SCALE x H edge; default as deployed")
+    group.add_argument("--chain-deadband", type=float, default=1.0, metavar="SCALE",
+                       help="H deadband edges x SCALE")
+    group.add_argument("--chain-compliance", type=float, default=1.0, metavar="SCALE")
+    for name, what in (("hyst", "spool edge hysteresis"), ("floor", "edge flow"),
+                       ("band", "Coulomb band"), ("backlash", "rotator play")):
+        group.add_argument(f"--chain-{name}", type=float, nargs="?", const=1.0, default=None,
+                           metavar="SCALE", help=what)
 
 
 def parameters(options) -> dict:
@@ -72,12 +156,24 @@ def parameters(options) -> dict:
 
 
 def active(options) -> bool:
-    return any(getattr(options, f"act_{n}", None) is not None for n in ("map", "delay", "stick"))
+    return any(getattr(options, f"act_{n}", None) is not None
+               for n in ("map", "delay", "stick", "chain"))
+
+
+def chain_on(options) -> bool:
+    if getattr(options, "act_chain", None) is None:
+        return False
+    if any(getattr(options, f"act_{n}", None) is not None for n in ("map", "delay", "stick")):
+        raise SystemExit("--act-chain replaces --act-map/--act-delay/--act-stick")
+    return True
 
 
 def chain_options(options):
     """Options for `harness.Chain`: no Psi gain under the map, no C3 dead time under the delay."""
     out = copy.copy(options)
+    if chain_on(options):
+        out.psi_gain_positive = out.psi_gain_negative = None
+        out.dead_time = 0.0
     if getattr(options, "act_map", None) is not None:
         out.psi_gain_positive = out.psi_gain_negative = None
     if getattr(options, "act_delay", None) is not None:
@@ -87,6 +183,8 @@ def chain_options(options):
 
 def wrap(actuator, options, timestep):
     """`actuator` itself when every element is off, so the plant is bit-identical."""
+    if chain_on(options):
+        return Chain(actuator, options, timestep)
     return Actuation(actuator, options, timestep) if active(options) else actuator
 
 
@@ -163,3 +261,132 @@ class Actuation:
     def step(self, u, dq) -> np.ndarray:
         command = self.stick(self.delay(self.shape(np.asarray(u, float).reshape(len(AXES)))))
         return self.inner.step(command, dq)
+
+
+def floor(x, y, at, v):
+    """H >= v from |sp| = at up; at None: as is."""
+    if at is None:
+        return x, y
+    keep = x < at
+    below = np.interp(at, x, y)
+    return (np.r_[x[keep], at - 1e-12, at, x[~keep]],
+            np.r_[y[keep], below, max(v, below), np.maximum(y[~keep], v)])
+
+
+class Chain:
+    """u -> Psi -> sp -> dead time -> hysteresis -> H -> lag -> lost motion -> C3."""
+
+    def __init__(self, inner, options, timestep) -> None:
+        self.inner, self.dt = inner, float(timestep)
+        p = parameters(options)
+        self.table = psi.PSI_1116 if options.chain_psi == "1116" else None
+        n = len(AXES)
+        on = {k: getattr(options, f"chain_{k}") for k in ("hyst", "floor", "band", "backlash")}
+        self.h = []
+        for a in AXES:
+            sides = []
+            for j, (s, g) in enumerate(zip("+-", p["chain_gain"][a])):
+                x = 1e-3 * np.array(p[f"{a}{s}"][0])
+                y = 1e-3 * options.act_chain * g * np.array(p[f"{a}{s}"][1])
+                at = (p["chain_floor"].get(a) or (None, None))[j]
+                if on["floor"] is not None and at is not None:
+                    x, y = floor(x, y, 1e-3 * at[0], 1e-3 * on["floor"] * at[1])
+                sides.append((x, y))
+            self.h.append(sides)
+        self.edge = np.array([[np.interp(EDGE_V, v, x) for x, v in sides] for sides in self.h])
+        self.step0 = np.array([[abs(psi.psi(a, sg * 1e-9, table=self.table)) for sg in (1, -1)]
+                               for a in AXES])
+        self.psi_step = options.chain_psi_step
+        self.db = options.chain_deadband
+        self.hyst = np.array([0.0 if on["hyst"] is None else 1e-3 * on["hyst"]
+                              * p["chain_hyst"].get(a, 0.0) for a in AXES])
+        self.lost = np.zeros((n, 2))  # travel taken up before the joint moves, +, -
+        self.relax = np.zeros(n)  # 1/s
+        for i, a in enumerate(AXES):
+            if on["band"] is not None and a in p["chain_band"]:
+                self.lost[i] = (on["band"] * options.chain_compliance
+                                * np.array(p["chain_band"][a]) * p["chain_compliance"][a])
+                self.relax[i] = 1.0 / p["chain_relax_s"][a]
+            if on["backlash"] is not None:
+                self.lost[i] += 0.5 * on["backlash"] * p["chain_backlash"].get(a, 0.0)
+        self.n_delay = np.round(np.array([p["chain_dead_time_s"][a] for a in AXES])
+                                / self.dt).astype(int)
+        lag = np.array([p["chain_lag_s"][a] for a in AXES])
+        self.alpha = np.where(lag > 0.0, 1.0 - np.exp(-self.dt / np.where(lag > 0, lag, 1)), 1.0)
+        self.p_a = p["chain_p_A"]["ha"]
+        self.reset()
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def observe(self, p_a) -> None:
+        """Boom chamber pressure, bar, for Psi's boom-lowering schedule."""
+        self.p_a = p_a
+
+    def reset(self, tau=None, u=None) -> None:
+        self.inner.reset(tau, u)
+        n = len(AXES)
+        v0 = np.zeros(n) if u is None else np.asarray(u, float).reshape(n)
+        sp0 = np.array([self.h_inverse(i, x) for i, x in enumerate(v0)])
+        self.history = np.tile(sp0, (int(self.n_delay.max()) + 1, 1))  # moving start = steady
+        self.head = 0
+        self.reach = np.abs(sp0)  # |sp| H is read at, hysteresis state
+        self.v = v0.copy()
+        moving = np.where(np.abs(v0) > MOVING_V, np.sign(v0), 0.0)
+        self.taken = np.where(moving > 0, self.lost[:, 0],
+                              np.where(moving < 0, -self.lost[:, 1], 0.0))
+        self._last = None
+
+    def h_inverse(self, i, v) -> float:
+        x, y = self.h[i][0 if v >= 0 else 1]
+        return float(np.sign(v) * np.interp(abs(v), y, x))
+
+    def sp(self, u) -> np.ndarray:
+        if self._last is not None and np.array_equal(u, self._last[0]):
+            return self._last[1]  # u is held over the control tick
+        out = np.array([psi.psi(a, u[i], {"p_A": self.p_a} if a == "ha" else None,
+                                table=self.table) for i, a in enumerate(AXES)])
+        if self.psi_step is not None:
+            side = (u < 0).astype(int)
+            idx = np.arange(len(AXES))
+            shift = self.psi_step * self.edge[idx, side] - self.step0[idx, side]
+            out = np.where(u != 0.0, out + np.sign(u) * shift, 0.0)
+        self._last = (u.copy(), out)
+        return out
+
+    def H(self, i, sp, reach) -> float:
+        """H at |sp| = reach, deadband edge at --chain-deadband x the measured one."""
+        if sp == 0.0:
+            return 0.0
+        j = int(sp < 0)
+        x, y = self.h[i][j]
+        e, s = reach, self.edge[i, j]
+        if self.db != 1.0 and s > 0.0:  # edge to db x s, fading out by 2 s
+            e = max(0.0, e + s * (1.0 - self.db) * min(1.0, max(0.0, 2.0 - e / s)))
+        v = np.interp(e, x, y) if e <= x[-1] else y[-1] * e / x[-1]
+        return float(np.copysign(v, sp))
+
+    def delay(self, sp) -> np.ndarray:
+        size = len(self.history)
+        self.head = (self.head + 1) % size
+        self.history[self.head] = sp
+        return self.history[(self.head - self.n_delay) % size, np.arange(len(AXES))]
+
+    def step(self, u, dq) -> np.ndarray:
+        sp = self.delay(self.sp(np.asarray(u, float).reshape(len(AXES))))
+        target = np.empty(len(AXES))
+        for i in range(len(AXES)):
+            mag = abs(sp[i])
+            self.reach[i] = min(max(self.reach[i], mag), mag + self.hyst[i])
+            target[i] = self.H(i, sp[i], self.reach[i])
+        self.reach[sp == 0.0] = 0.0
+        self.v += self.alpha * (target - self.v)
+        out = self.v.copy()
+        for i in np.flatnonzero(self.lost.any(axis=1)):
+            taken = self.taken[i] + out[i] * self.dt
+            high, low = self.lost[i, 0], -self.lost[i, 1]
+            out[i] = (max(0.0, taken - high) + min(0.0, taken - low)) / self.dt
+            self.taken[i] = min(high, max(low, taken))
+            if sp[i] == 0.0:
+                self.taken[i] -= self.relax[i] * self.taken[i] * self.dt
+        return self.inner.step(out, dq)

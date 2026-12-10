@@ -1,0 +1,650 @@
+"""
+Lidar perception error model for the placement sim (issue 363 step 3).
+
+    measure_block(world, block_id, crane_state, mount, mode) -> (x, y, z, yaw) or None
+    measure_relative(world, grasped_id, target_id, crane_state, mount) -> (dx, dy, dz, dyaw) or None
+
+One Seyond scan is ray-cast from the TRUE sensor pose with the recorded Robin W pattern, fitted
+like blockpose (known-box Huber refine, DBSCAN merge + equal row split), then carried into
+world through what the system BELIEVES: encoder q1 (scale, backlash), mount calibration, the
+unapplied angle scale and, for the tip, the boom chain FK. Values: wiki
+labday_2026-11-18_error_sources.md 4, 6 and lidar_calibration.md.
+
+world: `world.blocks[id]` (or `world[id]`) with `pose` (x, y, z, yaw of the box centre) and
+`size` (lx, ly, lz), attributes or keys, in K0_mounting_base.
+crane_state (attributes or keys): `q` (8 canonical; the rigid plant). Optional: `q_believed`
+(encoder read; absent: q), `slew_direction` (+1/-1 last slew, 0 settled; absent: random sign),
+`payload_kg` (absent: 0), `tip_pose_true` (4x4 K5 in world; absent: FK of q bent by fk_chain).
+encoder_scale and direction are added to q_believed's slew here, fk_chain bends the true chain
+(tip mount): turn them off if the caller already models them.
+Sources: Perception(scales={name: factor}); 0 turns one off, all off returns the truth.
+None: the block is out of the field of view or shows < MIN_TOP_POINTS top-face returns.
+"""
+
+from __future__ import annotations
+
+import sys
+import zlib
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+
+# noise, sampling, distortion, merge act on the point cloud; all four off skips the ray-cast
+SOURCES = (
+    "noise",
+    "sampling",
+    "distortion",
+    "merge",
+    "angle_scale",
+    "mount",
+    "encoder_scale",
+    "direction",
+    "fk_chain",
+)
+MOUNTS = ("column", "tip")
+
+RANGE_NOISE = 0.008  # m per point, measured on the crane (seyond_simulation)
+ANGLE_NOISE = 0.5e-3  # rad per point; with RANGE_NOISE ~1 mm frame to frame
+# correlated angular errors (x range), the same frame to frame at a fixed pose
+SAMPLING = 0.42e-3  # rad, new draw per pattern cell moved; same block < 2 deg 4.4 mm
+SAMPLING_CELL = 6.5e-3  # rad, horizontal ray spacing of the Robin W pattern
+DISTORTION = 3.0e-3  # rad, smooth angle-map residual; two blocks one scan 11 mm
+DISTORTION_LENGTH = 0.17  # rad, its correlation length over the field of view
+# alpha (vertical fan), epsilon (horizontal): set S -6.7 / -15.9 permille, unapplied.
+# Sign flipped: with the set-S sign, pi in the URDF seyond frame turns static blocks
+# against the 11-18 static slope (-11.7 permille/m = +4 k - 15.9)
+ANGLE_SCALE = (6.7e-3, 15.9e-3)
+ENCODER_SCALE = -4.0e-3  # k: true slew = (1 + k) q1_encoder, not applied
+BACKLASH = 0.75e-3  # rad, direction term, fades ~30 s after a stop
+# set T residual in moved_with_q1; with k and the angle scale the 11-18 static slope:
+# -9.5 rad, +27.2 - 11.7 R tan mm/rad, 4.2 mm per 10 deg at 4.2 m
+COLUMN_OFFSET = (-0.0272, 0.0095, 0.0)  # m
+MOUNT_ROT_SD = (1.2e-3, 2.5e-3, 2.2e-3)  # rad about parent x y z; phase A, B
+TIP_OFFSET_SD = 0.010  # m per axis, tip calibrated against the jaws; assumed
+THETA2_GAIN = 0.023  # true/read - 1 about THETA2_PIVOT, elastic tree
+THETA2_PIVOT = 0.9  # rad
+BOOM_DROOP = (2.8e-3, 0.24e-3)  # rad + rad/m reach, at LOAD_REF
+TELESCOPE_BEND = (0.84e-3, 3.3)  # rad/m beyond reach m, at LOAD_REF
+LOAD_REF = 880.0  # kg
+TOP_BAND = 0.03  # m, top-face slab
+MIN_TOP_POINTS = 30
+EXTENT_TOL = 0.05  # m; a top this much shorter than the box is cut on one side
+DBSCAN_EPS = 0.07  # m, detector.yaml; touching tops closer than this merge
+ROW_RECOVERY = 0.75  # of the equal split the joint refine takes back; merge ~7 mm
+ROW_TOLERANCE = 0.12  # m, detector.yaml extent_tolerance_m; a cut strip stays
+CONE_MARGIN = 0.05  # m around a box for ray culling
+REFINE_HUBER = 0.02  # m
+FIT_POINTS = 3000  # the refine strides down to about this many returns
+AXIS_COST_RATIO = 0.8  # a 90 deg flip from the prior yaw must fit this much better
+
+# moved_with_q1 -> sensor_konsole (crane.urdf.xacro), sensor_konsole -> seyond (set T, 11-18)
+KONSOLE = ((0.136, 0.517, 2.565), (-0.025213, 0.421023, 0.017408))
+SEYOND = ((0.07678, -0.00181, -0.03714), (1.600809, 0.021887, -0.407292))
+# tip: on the inner telescope, back from K5 and above it; boresight down, the 120 deg fan
+# tangential, epsilon (-57..14 deg) centred on the vertical in the radial plane
+TIP_BACK, TIP_UP = 0.35, 0.10  # m
+# run2 c0_b1 at load-off
+TIP_REFERENCE_Q = (0.018, 0.697, 0.213, 0.869, 0.681, 1.574, 5.484, 0.188)
+PATTERN = Path("sensor_simulation/seyond_simulation/scan_mode/robin_w.csv")
+
+
+def _rpy(r, p, y):
+    cr, sr, cp, sp, cy, sy = (
+        np.cos(r),
+        np.sin(r),
+        np.cos(p),
+        np.sin(p),
+        np.cos(y),
+        np.sin(y),
+    )
+    return np.array(
+        [
+            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+            [-sp, cp * sr, cp * cr],
+        ]
+    )
+
+
+def _transform(xyz, rotation):
+    t = np.eye(4)
+    t[:3, :3] = rotation if np.ndim(rotation) == 2 else _rpy(*rotation)
+    t[:3, 3] = xyz
+    return t
+
+
+def _rz(angle):
+    return _transform((0, 0, 0), (0, 0, angle))
+
+
+def _apply(t, points):
+    return points @ t[:3, :3].T + t[:3, 3]
+
+
+@lru_cache(maxsize=1)
+def pattern() -> np.ndarray:
+    """Robin W ray directions in the driver frame (x forward, y up, z right on the crane)."""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+
+        path = (
+            Path(get_package_share_directory("seyond_simulation"))
+            / "scan_mode/robin_w.csv"
+        )
+    except Exception:
+        path = Path(__file__).resolve().parents[4] / PATTERN
+    data = np.loadtxt(path, delimiter=",", skiprows=1, usecols=(1, 2))
+    az, el = np.radians(data[:, 0]), np.pi / 2 - np.radians(data[:, 1])
+    return np.stack([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)], -1)
+
+
+@lru_cache(maxsize=1)
+def crane_model():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wire_chain"))
+    import harness
+    from crane_model.conventions import Tool
+    from crane_model.model import CraneModel
+
+    return CraneModel(harness.description_xml(), Tool.PZS100)
+
+
+def _fk(q, frame_name):
+    from crane_model.conventions import Frame
+
+    return (
+        crane_model()
+        .forward_kinematics(q, Frame.MOUNTING_BASE, Frame[frame_name])
+        .as_matrix()
+    )
+
+
+@lru_cache(maxsize=1)
+def _tip_mount() -> np.ndarray:
+    """Constant K5 -> sensor, built at TIP_REFERENCE_Q so the sensor looks straight down there."""
+    k5 = _fk(np.array(TIP_REFERENCE_Q), "TIP")
+    radial = np.r_[k5[:2, 3], 0.0] / np.linalg.norm(k5[:2, 3])
+    down, eps0 = np.array([0.0, 0.0, -1.0]), np.radians(-21.5)
+    x = np.cos(eps0) * down - np.sin(eps0) * radial
+    z = np.sin(eps0) * down + np.cos(eps0) * radial
+    world = _transform(
+        k5[:3, 3] - TIP_BACK * radial + (0, 0, TIP_UP), np.c_[x, np.cross(z, x), z]
+    )
+    return np.linalg.inv(k5) @ world
+
+
+def _angles(points):
+    """Angles alpha (vertical fan on the crane), epsilon (horizontal) of sensor-frame points."""
+    return (
+        np.arctan2(points[:, 1], points[:, 0]),
+        np.arctan2(points[:, 2], np.hypot(points[:, 0], points[:, 1])),
+    )
+
+
+def _directions(alpha, eps):
+    return np.c_[np.cos(eps) * np.cos(alpha), np.cos(eps) * np.sin(alpha), np.sin(eps)]
+
+
+def _angle_scale(points, scale):
+    """Seyond intrinsic angle map pi (lidar_calibration.md), points in the sensor frame."""
+    alpha, eps = _angles(points)
+    return np.linalg.norm(points, axis=1)[:, None] * _directions(
+        alpha * (1 + scale * ANGLE_SCALE[0]), eps * (1 + scale * ANGLE_SCALE[1])
+    )
+
+
+def _field(container, key, default=KeyError):
+    if isinstance(container, dict):
+        value = container.get(key, default)
+    else:
+        value = getattr(container, key, default)
+    if value is KeyError:
+        raise KeyError(key)
+    return value
+
+
+def _block(world, block_id):
+    blocks = world.blocks if hasattr(world, "blocks") else world
+    entry = blocks[block_id]
+    return np.asarray(_field(entry, "pose"), float), np.asarray(
+        _field(entry, "size"), float
+    )
+
+
+def _corners(pose, size):
+    signs = np.array(
+        [[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float
+    )
+    return _apply(_transform(pose[:3], (0, 0, pose[3])), signs * size / 2)
+
+
+def _pose_of(corners, yaw_ref):
+    """Centre and yaw of a (distorted) box from its 8 corners in _corners order."""
+    edge = corners[4] - corners[0]
+    return np.r_[corners.mean(0), _unwrap(np.arctan2(edge[1], edge[0]), yaw_ref)]
+
+
+def _unwrap(yaw, ref, period=np.pi):
+    return ref + (yaw - ref + period / 2) % period - period / 2
+
+
+def _raycast(origin, dirs, boxes):
+    """Nearest hit range and box index per ray; boxes = [(pose, size)]."""
+    best = np.full(len(dirs), np.inf)
+    index = np.full(len(dirs), -1)
+    for i, (pose, size) in enumerate(boxes):
+        to_box = _rz(-pose[3])[:3, :3]
+        o = to_box @ (origin - pose[:3])
+        d = dirs @ to_box.T
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t1, t2 = (-size / 2 - o) / d, (size / 2 - o) / d
+        near = np.nanmax(np.minimum(t1, t2), axis=1)
+        far = np.nanmin(np.maximum(t1, t2), axis=1)
+        hit = (far >= near) & (near > 0) & (near < best)
+        best[hit], index[hit] = near[hit], i
+    return best, index
+
+
+def _min_area_yaw(xy):
+    from scipy.spatial import ConvexHull
+
+    hull = xy[ConvexHull(xy).vertices]
+    edges = np.diff(np.vstack([hull, hull[:1]]), axis=0)
+    best = (np.inf, 0.0)
+    for angle in np.arctan2(edges[:, 1], edges[:, 0]) % (np.pi / 2):
+        c, s = np.cos(angle), np.sin(angle)
+        u, v = xy @ (c, s), xy @ (-s, c)
+        area = np.ptp(u) * np.ptp(v)
+        if area < best[0]:
+            best = (area, angle)
+    return best[1]
+
+
+def _top(points):
+    return points[points[:, 2] > np.percentile(points[:, 2], 99) - TOP_BAND]
+
+
+def _box_fit(points, size, yaw_ref, free):
+    """
+    Fit the known box to the returns of one block.
+
+    Min-area rectangle on the top face, extents, then the known box refined from both
+    axis assignments (near ties go to the prior yaw). A top shorter than the box is
+    anchored on the edge whose outside `free(xy, z)` saw as free space; the other is cut
+    by an occluder or the field of view.
+    """
+    top = _top(points)
+    if len(top) < MIN_TOP_POINTS:
+        return None
+    angle = _min_area_yaw(top[:, :2])
+    z = np.median(top[:, 2])
+    best = None
+    for long_axis in (0, 1):
+        axes = [np.array([np.cos(a), np.sin(a)]) for a in (angle, angle + np.pi / 2)]
+        nominal = (size[1], size[0]) if long_axis else (size[0], size[1])
+        centre = np.zeros(2)
+        for axis, length in zip(axes, nominal):
+            low, high = np.percentile(top[:, :2] @ axis, (1, 99))
+            mid = (low + high) / 2
+            if high - low < length - EXTENT_TOL:
+                across = np.mean(top[:, :2], 0) - (np.mean(top[:, :2], 0) @ axis) * axis
+                outside = [
+                    free(across + (edge + sign * 0.05) * axis, z)
+                    for edge, sign in ((low, -1), (high, 1))
+                ]
+                if outside[0] and not outside[1]:
+                    mid = low + length / 2
+                elif outside[1] and not outside[0]:
+                    mid = high - length / 2
+            centre += mid * axis
+        seed = np.r_[
+            centre, z - size[2] / 2, _unwrap(angle + long_axis * np.pi / 2, yaw_ref)
+        ]
+        fit = _refine(points[:: 1 + len(points) // FIT_POINTS], seed, size)
+        prior = abs(_unwrap(fit.x[3], yaw_ref) - yaw_ref) < np.pi / 4
+        if (
+            best is None
+            or fit.cost < AXIS_COST_RATIO * best.cost
+            or (prior and fit.cost < best.cost / AXIS_COST_RATIO)
+        ):
+            best = fit
+    return np.r_[best.x[:3], _unwrap(best.x[3], yaw_ref)]
+
+
+def _refine(points, seed, size):
+    """Huber point-to-surface fit of the known box over x, y, z, yaw (blockpose refine_poses)."""
+    from scipy.optimize import least_squares
+
+    def residual(pose):
+        c, s = np.cos(pose[3]), np.sin(pose[3])
+        local = points - pose[:3]
+        local = np.c_[
+            c * local[:, 0] + s * local[:, 1],
+            -s * local[:, 0] + c * local[:, 1],
+            local[:, 2],
+        ]
+        q = np.abs(local) - size / 2
+        return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
+
+    return least_squares(
+        residual, seed, loss="huber", f_scale=REFINE_HUBER, x_scale=0.01
+    )
+
+
+def _row_split(own, own_fit, merged, size):
+    """Tile a merged strip into equal block lengths (blockpose split_touching_rows)."""
+    if not merged:
+        return own_fit
+    union = _top(np.vstack([own] + merged))
+    towards = np.mean(union[:, :2], 0) - own_fit[:2]
+    axes = [
+        np.array([np.cos(own_fit[3] + a), np.sin(own_fit[3] + a)])
+        for a in (0, np.pi / 2)
+    ]
+    k = int(abs(towards @ axes[1]) > abs(towards @ axes[0]))
+    along = union[:, :2] @ axes[k]
+    low, high = np.percentile(along, (1, 99))
+    count = len(merged) + 1
+    if abs(high - low - count * size[k]) > ROW_TOLERANCE:
+        return own_fit
+    centres = low + (np.arange(count) + 0.5) * (high - low) / count
+    tile = centres[np.argmin(np.abs(centres - own_fit[:2] @ axes[k]))]
+    shifted = own_fit.copy()
+    shifted[:2] += (1 - ROW_RECOVERY) * (tile - own_fit[:2] @ axes[k]) * axes[k]
+    return shifted
+
+
+class Perception:
+    """One calibration instance: the mount errors are drawn once, the scan noise per call."""
+
+    def __init__(self, scales=None, seed=None):
+        unknown = set(scales or {}) - set(SOURCES)
+        if unknown:
+            raise ValueError(f"unknown sources {sorted(unknown)}, known {SOURCES}")
+        self.scales = {name: 1.0 for name in SOURCES}
+        self.scales.update(scales or {})
+        self.rng = np.random.default_rng(seed)
+        self.mount_error = {  # translation, rotation vector in the sensor's parent frame
+            "column": (np.array(COLUMN_OFFSET), self.rng.normal(0.0, MOUNT_ROT_SD)),
+            "tip": (
+                self.rng.normal(0.0, TIP_OFFSET_SD, 3),
+                self.rng.normal(0.0, MOUNT_ROT_SD),
+            ),
+        }
+        modes = 64
+        self.distortion = (
+            self.rng.normal(0.0, 1 / DISTORTION_LENGTH, (2, modes, 2)),
+            self.rng.uniform(0.0, 2 * np.pi, (2, modes)),
+        )
+        self.seed = int(self.rng.integers(2**31))
+
+    def _scale(self, name):
+        return float(self.scales[name])
+
+    def _sensor_poses(self, crane_state, mount):
+        """Return the true and the believed sensor pose in world."""
+        q = np.asarray(_field(crane_state, "q"), float)
+        believed = np.array(_field(crane_state, "q_believed", q), float)
+        believed[0] /= 1 + self._scale("encoder_scale") * ENCODER_SCALE
+        direction = _field(crane_state, "slew_direction", None)
+        if direction is None:
+            direction = self.rng.choice((-1.0, 1.0))
+        believed[0] += self._scale("direction") * BACKLASH * direction
+        from scipy.spatial.transform import Rotation
+
+        offset, rotvec = (
+            self._scale("mount") * e for e in self.mount_error.get(mount, (0, 0))
+        )
+        error = _transform(
+            offset, Rotation.from_rotvec(rotvec * np.ones(3)).as_matrix()
+        )
+        if mount == "column":
+            nominal = _transform(*KONSOLE) @ _transform(*SEYOND)
+            true_parent, believed_parent = _rz(q[0]), _rz(believed[0])
+        elif mount == "tip":
+            nominal = _tip_mount()
+            true_parent = _field(crane_state, "tip_pose_true", None)
+            if true_parent is None:
+                bent = q.copy()
+                bent[1:3] += self._deflection(q, _field(crane_state, "payload_kg", 0.0))
+                true_parent = _fk(bent, "TIP")
+            believed_parent = _fk(believed, "TIP")
+        else:
+            raise ValueError(f"mount {mount!r}, expected one of {MOUNTS}")
+        return true_parent @ error @ nominal, believed_parent @ nominal
+
+    def _deflection(self, q, payload_kg):
+        """Return true - read theta2, theta3 of the real chain: boom gain, payload droop."""
+        scale = self._scale("fk_chain")
+        if not scale:
+            return np.zeros(2)
+        reach = np.linalg.norm(_fk(q, "TCP")[:2, 3])
+        load = payload_kg / LOAD_REF
+        boom = load * (BOOM_DROOP[0] + BOOM_DROOP[1] * reach)
+        telescope = load * TELESCOPE_BEND[0] * max(reach - TELESCOPE_BEND[1], 0.0)
+        return scale * np.array(
+            [
+                THETA2_GAIN * (q[1] - THETA2_PIVOT) - boom * _lift_sign(1),
+                -telescope * _lift_sign(2),
+            ]
+        )
+
+    def scan(self, world, block_ids, crane_state, mount):
+        """Estimated centre poses (x, y, z, yaw) of `block_ids` from one scan, None if unseen."""
+        true_sensor, believed_sensor = self._sensor_poses(crane_state, mount)
+        blocks = {bid: _block(world, bid) for bid in _ids(world)}
+        cloud = any(
+            self._scale(s) for s in ("noise", "sampling", "distortion", "merge")
+        )
+        estimates = (
+            self._fit_scan(blocks, block_ids, true_sensor)
+            if cloud
+            else self._exact(blocks, block_ids, true_sensor)
+        )
+        out = {}
+        to_sensor = np.linalg.inv(true_sensor)
+        for bid in block_ids:
+            if estimates[bid] is None:
+                out[bid] = None
+                continue
+            pose, size = blocks[bid]
+            corners = _apply(to_sensor, _corners(estimates[bid], size))
+            if self._scale("angle_scale"):
+                corners = _angle_scale(corners, self._scale("angle_scale"))
+            out[bid] = _pose_of(_apply(believed_sensor, corners), pose[3])
+        return out
+
+    def _exact(self, blocks, block_ids, true_sensor):
+        """No point cloud: the true pose if a ray of the pattern passes within 1 deg."""
+        out = {}
+        for bid in block_ids:
+            local = _apply(np.linalg.inv(true_sensor), blocks[bid][0][None, :3])[0]
+            seen = np.max(pattern() @ (local / np.linalg.norm(local))) > np.cos(
+                np.radians(1.0)
+            )
+            out[bid] = blocks[bid][0].copy() if seen else None
+        return out
+
+    @staticmethod
+    def _free(origin, sensor, point, others):
+        """Return whether the sensor sees `point` (in its pattern, no other box in front)."""
+        towards = point - origin
+        distance = np.linalg.norm(towards)
+        local = sensor[:3, :3].T @ (towards / distance)
+        if np.max(pattern() @ local) < np.cos(SAMPLING_CELL):
+            return False
+        return (
+            not others
+            or _raycast(origin, towards[None] / distance, others)[0][0] > distance
+        )
+
+    def _distort(self, keep):
+        """Beam directions the sensor fires for the pattern rays `keep` (sensor frame)."""
+        scale = self._scale("distortion")
+        if not scale:
+            return pattern()[keep]
+        if not hasattr(self, "_delta"):
+            alpha, eps = _angles(pattern())
+            waves, phases = self.distortion
+            amplitude = DISTORTION * np.sqrt(2 / waves.shape[1])
+            self._delta = [
+                amplitude * np.cos(np.c_[alpha, eps] @ waves[i].T + phases[i]).sum(1)
+                for i in range(2)
+            ]
+        alpha, eps = _angles(pattern()[keep])
+        return _directions(
+            alpha + scale * self._delta[0][keep], eps + scale * self._delta[1][keep]
+        )
+
+    def _sampling(self, block_id, local_centre):
+        """Pattern-phase error of one block: a fresh draw per SAMPLING_CELL of its bearing."""
+        alpha, eps = _angles(local_centre[None])
+        key = (
+            f"{self.seed}/{block_id}/{round(alpha[0] / SAMPLING_CELL)}/"
+            f"{round(eps[0] / SAMPLING_CELL)}"
+        )
+        rng = np.random.default_rng(zlib.crc32(key.encode()))
+        error = rng.normal(0.0, SAMPLING * np.linalg.norm(local_centre), 3)
+        return self._scale("sampling") * np.r_[error, 0.0]
+
+    def _fit_scan(self, blocks, block_ids, true_sensor):
+        origin = true_sensor[:3, 3]
+        dirs_world = pattern() @ true_sensor[:3, :3].T
+        ids = list(blocks)
+        keep = np.zeros(len(dirs_world), bool)
+        wanted = set(block_ids) | {
+            other
+            for bid in block_ids
+            for other in ids
+            if np.linalg.norm(blocks[other][0][:2] - blocks[bid][0][:2]) < 1.5
+        }
+        for bid in wanted:
+            pose, size = blocks[bid]
+            towards = pose[:3] - origin
+            distance = np.linalg.norm(towards)
+            radius = np.linalg.norm(size) / 2 + CONE_MARGIN
+            if distance <= radius:
+                keep[:] = True
+                continue
+            keep |= dirs_world @ (towards / distance) > np.cos(
+                np.arcsin(radius / distance)
+            )
+        dirs = dirs_world[keep]
+        fired = self._distort(keep) @ true_sensor[:3, :3].T
+        noise = self._scale("noise")
+        fired = fired + self.rng.normal(0.0, noise * ANGLE_NOISE, fired.shape)
+        ranges, hit = _raycast(origin, fired, [blocks[b] for b in ids])
+        points = (
+            origin
+            + dirs
+            * (ranges + self.rng.normal(0.0, noise * RANGE_NOISE, len(ranges)))[:, None]
+        )
+        clouds = {b: points[hit == i] for i, b in enumerate(ids)}
+        tops = {b: _top(c) for b, c in clouds.items() if len(c) >= MIN_TOP_POINTS}
+        out = {}
+        for bid in block_ids:
+            pose, size = blocks[bid]
+            free = lambda xy, z, bid=bid: self._free(  # noqa: E731
+                origin, true_sensor, np.r_[xy, z], [blocks[b] for b in ids if b != bid]
+            )
+            fit = (
+                _box_fit(clouds[bid], size, pose[3], free) if len(clouds[bid]) else None
+            )
+            if fit is not None and self._scale("merge"):
+                merged = [
+                    clouds[b]
+                    for b in tops
+                    if b != bid and bid in tops and _touching(tops[bid], tops[b])
+                ]
+                split = _row_split(clouds[bid], fit, merged, size)
+                fit = fit + self._scale("merge") * (split - fit)
+            if fit is not None and self._scale("sampling"):
+                local = _apply(np.linalg.inv(true_sensor), fit[None, :3])[0]
+                fit = fit + self._sampling(bid, local)
+            out[bid] = fit
+        return out
+
+    def measure_block(self, world, block_id, crane_state, mount, mode="absolute"):
+        """
+        Estimated (x, y, z, yaw) of one block in world.
+
+        absolute: through the believed slew/FK and the mount calibration, as the BT reads it.
+        relative: only what does not cancel against a second block of the same scan (the point
+        cloud sources, angle scale); difference two of these, or use measure_relative.
+        """
+        if mode not in ("absolute", "relative"):
+            raise ValueError(f"mode {mode!r}, expected absolute or relative")
+        saved = dict(self.scales)
+        if mode == "relative":
+            self.scales.update(
+                mount=0.0, encoder_scale=0.0, direction=0.0, fk_chain=0.0
+            )
+        try:
+            estimate = self.scan(world, [block_id], crane_state, mount)[block_id]
+        finally:
+            self.scales = saved
+        if estimate is None:
+            return None
+        truth, _ = _block(world, block_id)
+        return _add(truth, estimate - truth)
+
+    def measure_relative(self, world, grasped_id, target_id, crane_state, mount):
+        """Grasped minus target (dx, dy, dz, dyaw) in world axes, both from one scan."""
+        estimates = self.scan(world, [grasped_id, target_id], crane_state, mount)
+        if estimates[grasped_id] is None or estimates[target_id] is None:
+            return None
+        pose_g, pose_t = _block(world, grasped_id)[0], _block(world, target_id)[0]
+        error = (estimates[grasped_id] - pose_g) - (estimates[target_id] - pose_t)
+        return _add(pose_g - pose_t, error)
+
+
+def _add(pose, error):
+    out = np.asarray(pose, float) + error
+    out[3] = pose[3] + (error[3] + np.pi / 2) % np.pi - np.pi / 2
+    return out
+
+
+def _ids(world):
+    return list((world.blocks if hasattr(world, "blocks") else world).keys())
+
+
+def _touching(a, b):
+    """DBSCAN link: some top return of a within DBSCAN_EPS of one of b, tops level."""
+    if abs(np.median(a[:, 2]) - np.median(b[:, 2])) > TOP_BAND:
+        return False
+    from scipy.spatial import cKDTree
+
+    return bool(
+        np.isfinite(cKDTree(b).query(a, distance_upper_bound=DBSCAN_EPS)[0]).any()
+    )
+
+
+@lru_cache(maxsize=2)
+def _lift_sign(joint):
+    """+1 when a positive step of `joint` raises the TCP: the droop lowers it unseen."""
+    q = np.array(TIP_REFERENCE_Q)
+    step = q.copy()
+    step[joint] += 1e-3
+    return float(np.sign(_fk(step, "TCP")[2, 3] - _fk(q, "TCP")[2, 3]))
+
+
+_default = None
+
+
+def configure(scales=None, seed=None) -> Perception:
+    """Replace the module instance the two functions below use."""
+    global _default
+    _default = Perception(scales, seed)
+    return _default
+
+
+def measure_block(world, block_id, crane_state, mount, mode="absolute"):
+    return (_default or configure()).measure_block(
+        world, block_id, crane_state, mount, mode
+    )
+
+
+def measure_relative(world, grasped_id, target_id, crane_state, mount):
+    return (_default or configure()).measure_relative(
+        world, grasped_id, target_id, crane_state, mount
+    )

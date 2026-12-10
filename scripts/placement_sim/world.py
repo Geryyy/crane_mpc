@@ -1,0 +1,511 @@
+"""
+Crane, blocks and the JTC tick of the placement sim (issue 363 step 1).
+
+The tuned plant is `replay.build` (MuJoCo + C3, `actuation`, `passive`); this adds the blocks
+as contact bodies and drives the plant through the JTC as `wire_chain --jtc-only` does.
+Everything here is K0_mounting_base. The grasped block is a massless geometry body under the
+rotator plus `carry_payload`'s 880 kg (the replay's tuned com); at release it is swapped for a
+free body at the same pose and velocity.
+"""
+
+import contextlib
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wire_chain"))
+
+import actuation  # noqa: E402
+import crane_model.mujoco_plant as mujoco_plant  # noqa: E402
+import harness  # noqa: E402
+import replay  # noqa: E402
+from crane_model.conventions import canonical_joints  # noqa: E402
+from crane_model.mujoco_plant import TOOL_INDEX  # noqa: E402
+from crane_model.symbolic import PAYLOAD_MOUNT_LINK  # noqa: E402
+from crane_model.viewing import TCP_BODY  # noqa: E402
+from crane_mpc.horizon import _jtc_cubic  # noqa: E402
+from harness import PASSIVE, PLANNED  # noqa: E402
+from wire_chain import carry_payload  # noqa: E402
+
+SIZE = np.array([0.9, 0.6, 0.6])  # m, long axis = block x
+MASS = 880.0  # kg
+MU = 0.6  # block friction, Gazebo since issue 345
+SOLREF = (0.004, 1.0)  # contact time constant s, >= 2 timesteps
+GRIP_Z = 1.05  # m, block centre under K8 TCP: block_grip_z_offset + tcp_z_offset
+STUD_X, STUD_Y = (-0.3, 0.0, 0.3), (-0.15, 0.15)
+STUD = (0.065, 0.025, 0.05)  # half base, half top, height m; wiki concrete_block
+RECESS = (0.075, 0.06)  # half opening, depth m
+K0_IN_WORLD = np.array([-6.939, 0.350, 1.141])  # world_model.yaml; K0 = truck yawed pi
+BOOM = "theta2_boom_joint"
+NAMES = canonical_joints()
+
+
+def to_k0(p):
+    """World (plan) xy or xyz -> K0; a yaw gains pi."""
+    p = np.asarray(p, float)
+    return np.r_[K0_IN_WORLD[:2] - p[:2], p[2:] - K0_IN_WORLD[2]]
+
+
+def to_world(p):
+    p = np.asarray(p, float)
+    return np.r_[K0_IN_WORLD[:2] - p[:2], p[2:] + K0_IN_WORLD[2]]
+
+
+def wrap(a, period=2 * np.pi):
+    return (a + period / 2) % period - period / 2
+
+
+def yaw_of_R(R):
+    return float(np.arctan2(R[1, 0], R[0, 0]))
+
+
+def block_parts(studs, recess):
+    """(kind, half size or None, pos) in the block frame, centre of the 0.9 x 0.6 x 0.6 envelope.
+
+    Recesses only where a block sits on studs: a flat underside on the ground is a fifth of
+    the contacts.
+    """
+    hx, hy, hz = SIZE / 2
+    studs_on_top = [("stud", None, (x, y, hz)) for x in STUD_X for y in STUD_Y] if studs else []
+    if not (studs and recess):
+        return [("box", (hx, hy, hz), (0, 0, 0))] + studs_on_top
+    r, d = RECESS
+    parts = [("box", (hx, hy, hz - d / 2), (0, 0, d / 2))]
+    slab_z = -hz + d / 2
+    ys = sorted({-hy, hy} | {y + s * r for y in STUD_Y for s in (-1, 1)})
+    gaps_y = [(a, b) for a, b in zip(ys[:-1], ys[1:])]
+    xs = sorted({-hx, hx} | {x + s * r for x in STUD_X for s in (-1, 1)})
+    gaps_x = [(a, b) for a, b in zip(xs[:-1], xs[1:])]
+    for k, (y0, y1) in enumerate(gaps_y):
+        recess_band = k % 2 == 1  # bands holding the recesses
+        for j, (x0, x1) in enumerate(gaps_x if recess_band else [(-hx, hx)]):
+            if recess_band and j % 2 == 1:
+                continue  # the recess itself
+            parts.append(
+                (
+                    "box",
+                    ((x1 - x0) / 2, (y1 - y0) / 2, d / 2),
+                    ((x0 + x1) / 2, (y0 + y1) / 2, slab_z),
+                )
+            )
+    return parts + studs_on_top
+
+
+def _add_block(mujoco, body, prefix, studs, recess, massless):
+    for k, (kind, half, pos) in enumerate(block_parts(studs, recess)):
+        geom = body.add_geom(
+            name=f"{prefix}_{k}",
+            pos=list(pos),
+            friction=[MU, 0.005, 1e-4],
+            solref=list(SOLREF),
+        )
+        if kind == "box":
+            geom.type, geom.size = mujoco.mjtGeom.mjGEOM_BOX, list(half)
+        else:
+            geom.type, geom.meshname = mujoco.mjtGeom.mjGEOM_MESH, "stud"
+        if massless:
+            geom.density = 0.0
+        elif k == 0:
+            geom.mass = MASS
+        else:
+            geom.density = 0.0
+
+
+def _scenery(recessed, studs):
+    def build(mujoco, xml):
+        scene = mujoco.MjSpec.from_string(mujoco_plant._SCENE_XML)
+        crane = mujoco.MjSpec.from_string(xml)
+        scene.attach(crane, frame=scene.worldbody.add_frame(), prefix="")
+        if studs:
+            b, t, h = STUD
+            vert = [(sx * b, sy * b, 0) for sx in (-1, 1) for sy in (-1, 1)]
+            vert += [(sx * t, sy * t, h) for sx in (-1, 1) for sy in (-1, 1)]
+            scene.add_mesh(name="stud", uservert=np.ravel(vert).tolist())
+        hand = scene.body(PAYLOAD_MOUNT_LINK).add_body(
+            name="hand_block", quat=[0, 1, 0, 0]
+        )
+        for recess in (False, True):
+            _add_block(mujoco, hand, f"hand{int(recess)}", studs, recess, massless=True)
+        for i, recess in enumerate(recessed):
+            body = scene.worldbody.add_body(
+                name=f"block{i}", pos=[-40.0 - 3 * i, 20.0, 0.0]
+            )
+            body.add_freejoint()
+            _add_block(mujoco, body, f"block{i}", studs, recess, massless=False)
+        return scene.compile()
+
+    return build
+
+
+class Track:
+    """One trajectory as the JTC samples it: cubic pos/vel between points, effort linear."""
+
+    def __init__(self, t0, times, q, dq, effort=None, q_now=None, dq_now=None):
+        self.t = t0 + np.asarray(times, float)
+        self.q, self.dq = np.asarray(q, float), np.asarray(dq, float)
+        self.eff = (
+            np.zeros_like(self.q) if effort is None else np.asarray(effort, float)
+        )
+        self.before = None if q_now is None else (t0, q_now, dq_now)
+
+    @classmethod
+    def hold(cls, t0, q):
+        return cls(t0, [0.0], [q], [np.zeros_like(q)])
+
+    @property
+    def end(self):
+        return float(self.t[-1])
+
+    def sample(self, t):
+        if t >= self.t[-1]:
+            return self.q[-1], self.dq[-1] * 0.0, self.eff[-1]
+        if t < self.t[0]:
+            if self.before is None:
+                return self.q[0], self.dq[0], self.eff[0]
+            (t0, p0, v0), i = self.before, 0
+            e0 = np.zeros_like(p0)
+            t1 = self.t[0]
+        else:
+            i = np.searchsorted(self.t, t, side="right") - 1
+            t0, p0, v0, e0 = self.t[i], self.q[i], self.dq[i], self.eff[i]
+            i, t1 = i + 1, self.t[i + 1]
+        q, dq = _jtc_cubic(t0, t1, p0, v0, self.q[i], self.dq[i], t)
+        return q, dq, e0 + (self.eff[i] - e0) * (t - t0) / (t1 - t0)
+
+
+class World:
+    """Plant + JTC + blocks; one `tick` = one 10 ms JTC cycle."""
+
+    def __init__(self, options, block_ids, recessed, perception, elastic, rng):
+        """`recessed`: per block, whether it sits on studs (upper course)."""
+        self.options, self.rng = options, rng
+        self.perception, self.elastic = perception, elastic
+        self.ids, self.recessed = list(block_ids), list(recessed)
+        original = mujoco_plant.with_scenery
+        mujoco_plant.with_scenery = _scenery(self.recessed, options.studs)
+        try:
+            self.plant, self.fit, _ = replay.build(options, 0.0)
+        finally:
+            mujoco_plant.with_scenery = original
+        p, mj, m = self.plant, self.plant._mj, self.plant.model
+        self.mj, self.model, self.data = mj, m, p.data
+        name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
+        self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
+        self.tcp = name(mj.mjtObj.mjOBJ_BODY, TCP_BODY)
+        self.hand = name(mj.mjtObj.mjOBJ_BODY, "hand_block")
+        self.boom = name(mj.mjtObj.mjOBJ_JOINT, BOOM)
+        self.bodies = [
+            name(mj.mjtObj.mjOBJ_BODY, f"block{i}") for i in range(len(self.ids))
+        ]
+        self.free = [m.jnt_qposadr[m.body_jntadr[b]] for b in self.bodies]
+        self.free_v = [m.jnt_dofadr[m.body_jntadr[b]] for b in self.bodies]
+        geoms = lambda body: np.flatnonzero(m.geom_bodyid == body)  # noqa: E731
+        named = lambda g: mj.mj_id2name(m, mj.mjtObj.mjOBJ_GEOM, g)  # noqa: E731
+        self.hand_sets = [[g for g in geoms(self.hand) if named(g).startswith(f"hand{r}_")]
+                          for r in (0, 1)]
+        self.hand_geoms = self.hand_sets[0]
+        on = np.r_[
+            [name(mj.mjtObj.mjOBJ_GEOM, "ground")], *[geoms(b) for b in self.bodies]
+        ]
+        m.geom_contype[on] = m.geom_conaffinity[on] = 1
+        bodies = np.unique(m.geom_bodyid[np.r_[on, self.hand_geoms]].astype(int))
+        m.body_contype[bodies] = m.body_conaffinity[bodies] = (
+            1  # broadphase filters by body
+        )
+        m.geom_friction[on[0]] = (MU, 0.005, 1e-4)
+        m.geom_solref[on[0]] = SOLREF
+        self.mount_inertial = (
+            m.body_mass[self.mount],
+            m.body_ipos[self.mount].copy(),
+            m.body_iquat[self.mount].copy(),
+            m.body_inertia[self.mount].copy(),
+        )
+        p.set_state(np.zeros(8))
+        Rm = p.data.xmat[self.mount].reshape(3, 3)
+        tcp_local = Rm.T @ (p.data.xpos[self.tcp] - p.data.xpos[self.mount])
+        self.hand_pos = tcp_local + np.array([0.0, 0.0, GRIP_Z])  # K8 z hangs down
+        m.body_pos[self.hand] = self.hand_pos
+        for k in range(len(self.ids)):
+            self.data.qpos[self.free[k] + 2] = (
+                mujoco_plant.GROUND_Z + SIZE[2] / 2 + 0.001
+            )
+        self.carried, self.where = None, {i: "parked" for i in self.ids}
+        self.t, self.track, self.chain, self.log = 0.0, None, None, []
+        self.payload, self.offset, self.watch = 0.0, np.zeros(3), None
+        self.tip_offset, self.d_p, self.d_R, self.slew_direction = (
+            0.0,
+            np.zeros(3),
+            np.eye(3),
+            0,
+        )
+
+    # --- blocks ------------------------------------------------------------
+
+    def block_pose(self, block_id):
+        """Return the true (x, y, z, yaw) in K0 of a block, carried or free."""
+        body = (
+            self.hand
+            if block_id == self.carried
+            else self.bodies[self.ids.index(block_id)]
+        )
+        R = self.data.xmat[body].reshape(3, 3)
+        return np.r_[self.data.xpos[body], yaw_of_R(R)]
+
+    def place_block(self, block_id, pose):
+        """Put a free block at (x, y, z, yaw) K0, at rest."""
+        k = self.ids.index(block_id)
+        a, v = self.free[k], self.free_v[k]
+        self.data.qpos[a : a + 3] = pose[:3]
+        self.data.qpos[a + 3 : a + 7] = (np.cos(pose[3] / 2), 0, 0, np.sin(pose[3] / 2))
+        self.data.qvel[v : v + 6] = 0.0
+        self.where[block_id] = "placed"
+        self.plant.forward()
+
+    def attach(self, block_id, q, yaw_in_hand=0.0, shift=(0.0, 0.0)):
+        """Crane to `q` (canonical eight), block hanging in the jaws, both at rest."""
+        m = self.model
+        self.carried, self.where[block_id] = block_id, "hand"
+        self.hand_pos = np.r_[shift, self.hand_pos[2]]
+        m.body_pos[self.hand] = self.hand_pos
+        c, s = np.cos(yaw_in_hand / 2), np.sin(yaw_in_hand / 2)
+        m.body_quat[self.hand] = (0.0, c, -s, 0.0)  # Rx(pi) then yaw about block z
+        self.hand_geoms = self.hand_sets[self.recessed[self.ids.index(block_id)]]
+        m.geom_contype[self.hand_geoms] = m.geom_conaffinity[self.hand_geoms] = 1
+        with self._kept():  # mj_setConst rewrites qpos with qpos0
+            carry_payload(
+                self.plant,
+                MASS,
+                np.asarray(replay.PAYLOAD_COM, float),
+                replay.PAYLOAD_BOX,
+            )
+        self.payload = MASS
+        self._seed(q)
+
+    def release(self, shift_across=0.0):
+        """Jaws open: the carried block becomes a free body at its pose and velocity."""
+        m, d, mj = self.model, self.data, self.mj
+        block = self.carried
+        k = self.ids.index(block)
+        a, v = self.free[k], self.free_v[k]
+        R = d.xmat[self.hand].reshape(3, 3)
+        d.qpos[a : a + 3] = d.xpos[self.hand] + shift_across * R[:, 1]
+        d.qpos[a + 3 : a + 7] = d.xquat[self.hand]
+        vel = np.zeros(6)
+        mj.mj_objectVelocity(m, d, mj.mjtObj.mjOBJ_BODY, self.hand, vel, 0)
+        d.qvel[v : v + 3], d.qvel[v + 3 : v + 6] = vel[3:], R.T @ vel[:3]
+        m.geom_contype[self.hand_geoms] = m.geom_conaffinity[self.hand_geoms] = 0
+        (
+            m.body_mass[self.mount],
+            m.body_ipos[self.mount],
+            m.body_iquat[self.mount],
+            m.body_inertia[self.mount],
+        ) = self.mount_inertial
+        with self._kept():
+            mj.mj_setConst(m, d)
+        self.carried, self.payload, self.where[block] = None, 0.0, "placed"
+
+    @contextlib.contextmanager
+    def _kept(self):
+        state = self.data.qpos.copy(), self.data.qvel.copy()
+        yield
+        self.data.qpos[:], self.data.qvel[:] = state
+        self.plant.forward()
+
+    # --- crane -------------------------------------------------------------
+
+    def _seed(self, q):
+        """Plant at q (passive at its hang), JTC holding there, C3 holding the load up."""
+        import passive
+
+        p = self.plant
+        q = np.array(q, float)
+        q[PASSIVE] = passive.hang(p, q)
+        p.set_state(q)
+        self.chain = harness.Chain(
+            p, q[TOOL_INDEX], actuation.chain_options(self.options), fit=self.fit
+        )
+        self.chain.actuator = actuation.wrap(
+            self.chain.actuator, self.options, self.model.opt.timestep
+        )
+        self.chain.actuator.reset(tau=p.h_eff)
+        self.track = Track.hold(self.t, q[PLANNED])
+        self._elastic()
+
+    def _elastic(self):
+        """
+        Update the reported tip angle and the true block offset off the elastic module (10 Hz).
+
+        Controller side: rigid FK of the reported q (q6 + tip_reading_offset when the module
+        has one). Truth: FK(reported) + truth_offset(reported) - FK(plant), on the grasped block.
+        """
+        q = self.plant.q
+        tip = getattr(self.elastic, "tip_reading_offset", None)
+        self.d_p, self.d_R = np.zeros(3), np.eye(3)
+        if tip is not None:
+            self.tip_offset = tip(dict(zip(NAMES, q)), self.payload)
+            p_rep, R_rep = self._fk(self.q)
+            R = self.data.xmat[self.tcp].reshape(3, 3)
+            self.d_p, self.d_R = p_rep - self.data.xpos[self.tcp], R_rep @ R.T
+        off = self.d_p + np.asarray(
+            self.elastic.truth_offset(dict(zip(NAMES, self.q)), self.payload), float
+        )
+        if self.carried is not None and np.any(off != self.offset):
+            Rm = self.data.xmat[self.mount].reshape(3, 3)
+            self.model.body_pos[self.hand] = self.hand_pos + Rm.T @ off
+        self.offset = off
+
+    def _fk(self, q):
+        scratch = self._scratch = getattr(self, "_scratch", None) or self.mj.MjData(
+            self.model
+        )
+        self.plant._write(scratch, q)
+        self.mj.mj_kinematics(self.model, scratch)
+        return scratch.xpos[self.tcp].copy(), scratch.xmat[self.tcp].reshape(
+            3, 3
+        ).copy()
+
+    @property
+    def q(self):
+        """Joints as the controller reads them."""
+        q = self.plant.q
+        q[4] += self.tip_offset
+        return q
+
+    def fk_tcp(self):
+        """Rigid FK of K8 TCP at the reported joints: what planner, JTC and BT see."""
+        R = self.data.xmat[self.tcp].reshape(3, 3)
+        return self.data.xpos[self.tcp] + self.d_p, self.d_R @ R
+
+    @property
+    def blocks(self):
+        """Blocks in the jaws or set down, as perception wants them."""
+        return {
+            i: {"pose": self.block_pose(i), "size": SIZE}
+            for i in self.ids
+            if self.where[i] != "parked"
+        }
+
+    def crane_state(self):
+        p, R = self.fk_tcp()
+        return {
+            "t": self.t,
+            "q": self.plant.q,
+            "q_believed": self.q,
+            "dq": self.plant.dq,
+            "tcp": p,
+            "tcp_R": R,
+            "payload_kg": self.payload,
+            "slew_direction": self.slew_direction,
+        }
+
+    def boom_effort(self):
+        return float(self.data.qfrc_applied[self.plant._planned_dof[1]])
+
+    def lever(self):
+        """Horizontal distance block centre (rigid, hanging) to the boom pivot, m."""
+        return float(
+            np.hypot(*(self.fk_tcp()[0][:2] - self.data.xanchor[self.boom][:2]))
+        )
+
+    def tick(self):
+        p, chain, h = self.plant, self.chain, self.chain.step_s
+        q, dq = p.q, p.dq
+        q_ref, dq_ref, _ = self.track.sample(self.t)
+        _, dq_next, eff_next = self.track.sample(self.t + h)
+        u = chain.loop.step(
+            q_ref,
+            dq_ref,
+            q[PLANNED],
+            dq[PLANNED],
+            feedforward=chain.ff_scale * (dq_next - dq_ref) + eff_next,
+        )
+        p.drive(chain.actuator, chain.psi.apply(u), h)
+        self.t += h
+        if abs(p.dq[0]) > 2e-3:
+            self.slew_direction = int(np.sign(p.dq[0]))
+        if round(self.t / h) % 10 == 0:
+            self._elastic()
+        tcp, R = self.fk_tcp()
+        pose = self.block_pose(self.carried) if self.carried else np.full(4, np.nan)
+        self.log.append(
+            np.r_[
+                self.t,
+                tcp,
+                R.ravel(),
+                pose,
+                self.q,
+                p.dq[PASSIVE],
+                q_ref,
+                self.boom_effort(),
+            ]
+        )
+        if self.watch is not None:
+            self.watch.update(self)
+
+    def go(self, times, q, dq, effort=None):
+        """Hand the JTC a new trajectory, starting now (planned five columns)."""
+        p = self.plant
+        self.track = Track(self.t, times, q, dq, effort, p.q[PLANNED], p.dq[PLANNED])
+
+    def stop(self):
+        """Goal cancelled: the JTC holds where the machine stands."""
+        self.track = Track.hold(self.t, self.plant.q[PLANNED])
+
+
+LOG = {
+    "t": 0,
+    "tcp": slice(1, 4),
+    "R": slice(4, 13),
+    "block": slice(13, 17),
+    "q": slice(17, 25),
+    "dq_u": slice(25, 27),
+    "q_ref": slice(27, 32),
+    "effort": 32,
+}
+
+
+class LoadOff:
+    """
+    WaitForLoadOff: boom effort drops by drop x m g r below its first 0.5 s median for 0.1 s.
+
+    Height (rigid FK, block GRIP_Z straight under the TCP) gates it: early contact over
+    max_above (-1: the descent watch, any load-off), failure under -floor.
+    """
+
+    def __init__(self, target_z, drop=0.8, max_above=0.10, floor=0.25):
+        self.target_z, self.drop, self.max_above, self.floor = (
+            target_z,
+            drop,
+            max_above,
+            floor,
+        )
+        self.window, self.reference, self.since = [], None, None
+        self.t0, self.lowest, self.state = (
+            None,
+            np.inf,
+            None,
+        )  # None running, else landed/early/floor
+
+    def update(self, world):
+        if self.state is not None:
+            return
+        t = world.t
+        self.t0 = t if self.t0 is None else self.t0
+        above = world.fk_tcp()[0][2] - GRIP_Z - self.target_z
+        self.lowest = min(self.lowest, above)
+        if above < -self.floor:
+            self.state = "floor"
+            return
+        effort = world.boom_effort()
+        if t - self.t0 < 0.5:
+            self.window.append(effort)
+            return
+        if self.reference is None:
+            self.reference = float(np.median(self.window))
+        if self.reference - effort < self.drop * world.payload * 9.81 * world.lever():
+            self.since = None
+            return
+        self.since = t if self.since is None else self.since
+        if t - self.since >= 0.1:
+            self.state = "early" if self.lowest > self.max_above else "landed"
