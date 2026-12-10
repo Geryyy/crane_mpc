@@ -132,7 +132,11 @@ lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 
     ~/cbs_replay_1118/studies/run_all.sh     # all four, best of A/B picked by true wall success
 
 Base = gate v3 (results `~/cbs_replay_1118/studies_v3`; v2 runs in `studies/`); A/B/C deployed cells
-reuse gate g3/s01_c12. B/off and D/ideal also drop the in-hand bias (a reading error). `run_wall.py --absolute-placement`: plan targets,
+reuse gate g3/s01_c12. B/off and D/ideal also drop the in-hand bias (a reading error). v3 best of A/B: step_db05 / tip_ideal (v2
+cmp0 / tip_ideal). True |f| < 50 mm per attempted block, v3 (v2): as run 47 (69) %, tip 54 (90),
+fully absolute column / tip 57 / 52 (44 / 42), step 53 (64), step_db05 63 (79), D best combo 72 (98),
+ideal 98 (97); table `paper_aic/data/studies/cells.csv`. The in-hand bias hits every in-air reading,
+tip and tip_ideal included, so in-air-loop cells lose most and the absolute cells (no in-air reading) gain. `run_wall.py --absolute-placement`: plan targets,
 no in-air loop, waypoint = target - pickup grasp offset (lidar - FK TCP before the transfer, held in
 the radial/tangential frame); one observing in-air scan for the budget terms only. The sim is not
 run-to-run deterministic (two daa37a1 runs of one seed differ from the second block on).
