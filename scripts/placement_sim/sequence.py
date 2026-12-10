@@ -21,7 +21,7 @@ SETTLE_TIMEOUT = 60.0  # s
 LIFT_SD = 3.0  # subtree_lift: slow_down x3
 TD_SCALE = 4.4  # stroke slow_down, SubTreePlaceFinish
 JAWS_S = 1.9  # s, q9 0.15 m at 0.10 m/s, 0.25 m/s^2
-IN_HAND_SD = 0.023  # m per axis: field refine - FK at load-off 26 / 28 mm RMS less the sim's 13
+IN_HAND_SD = np.array([0.005, 0.025])  # m, radial / tangential, per grasp
 
 
 class PlaceFailed(Exception):
@@ -95,7 +95,7 @@ class Sequence:
         out[:, 3] = out[0, 3] + wrap(out[:, 3] - out[0, 3])
         out = out.mean(axis=0)
         if block == self.w.carried and not ground:
-            out[:2] += self.bias
+            out[:2] += radial(w.fk_tcp()[0][:2]).T @ self.bias
         return out
 
     def descend(self, xy, z):
@@ -129,8 +129,8 @@ class Sequence:
         self.tool_yaw = now + wrap(yaw + np.pi / 2 - now, np.pi)  # OptimizeTargetAngle
         self.block, self.cmds = block, []
         self.bias = (
-            self.w.rng.normal(0.0, self.o.in_hand_bias * IN_HAND_SD, 2)
-            if self.o.in_hand_bias
+            self.w.rng.normal(0.0, np.multiply(self.o.in_hand_bias, IN_HAND_SD))
+            if np.any(self.o.in_hand_bias)
             else np.zeros(2)
         )
         ev = self.ev = {
@@ -220,7 +220,7 @@ class Sequence:
         meas = self.measure(self.block, 2.7, ground=True)
         tcp = self.w.fk_tcp()[0][:2]
         self.ev["g_pick"] = g = radial(tcp) @ (meas[:2] - tcp)
-        self.ev["g_lift"] = g + radial(tcp) @ self.bias
+        self.ev["g_lift"] = g + self.bias
         return g
 
     def entry(self):

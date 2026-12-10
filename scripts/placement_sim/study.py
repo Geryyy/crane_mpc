@@ -7,7 +7,8 @@ Improvement studies on the placement sim (issue 363 step 8): 3 field wall plans 
     ./study.py C --best-act step_db0 --best-perc tip_ideal    # 'best of A/B' named explicitly
     ./study.py --list
 
-Base = gate v3 (gate/g3/run3.sh): the deployed cell of A, B and C is the gate's g3/s01_c12 run. A cell adds
+Base = gate v4 (gate/g4/cal4.sh r05_t25_s00): the deployed cell of A, B and C is that run.
+A cell adds
 or replaces flags. Results: <root>/<study>/<cell>/<plan>_s<seed>.{csv,log}; a csv present = done
 (resumable), flags.txt pins the cell's config and a mismatch stops the run.
 """
@@ -20,9 +21,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PLANS = ("wall_2_1_d45", "wall_2_1_rot90", "wall_2_1_store")
-ROOT = Path.home() / "cbs_replay_1118" / "studies_v3"  # v2 runs: studies/
+ROOT = Path.home() / "cbs_replay_1118" / "studies_v4"  # v3: studies_v3/, v2: studies/
 WORLD = ["--perception", "perception", "--elastic", "elastic", "--grasp-yaw-mean", "-0.02",
-         "--grasp-yaw-sd", "0.0265", "--grasp-shift-sd", "0.01", "--in-hand-bias", "1"]
+         "--grasp-yaw-sd", "0.0265", "--grasp-shift-sd", "0", "--in-hand-bias", "1"]
 EMPIRICAL = ["--act-map", "--act-delay", "--act-stick"]  # boom, arm, telescope, rotator
 CHAIN = ["--act-chain", "--chain-axes", "sw", "--chain-band", "--chain-creep",
          "--act-params", '{"chain_creep": {"sw": [0.0003, 0.00047]}}']  # slew; creep all 12
@@ -56,6 +57,8 @@ PERC = {  # column mount unless named
     "angle0": scales(angle_scale=0),
     "tip": ["--mount", "tip"],
     "tip_ideal": ["--mount", "tip", *scales(mount=0, fk_chain=0)],  # no frame / droop error
+    "tip_nobias": ["--mount", "tip", "--in-hand-bias", "0"],  # sensitivity: tip sees no bias
+    "tip_ideal_nobias": ["--mount", "tip", *scales(mount=0, fk_chain=0), "--in-hand-bias", "0"],
     "off": [*scales(**dict.fromkeys(OFF, 0)), "--in-hand-bias", "0"],  # truth: upper bound
 }
 MODE = {
@@ -79,10 +82,13 @@ def cells(study, best_act, best_perc):
             for a, act in (("dep", "deployed"), (best_act, best_act))
         }
     if study == "D":
-        return {
+        out = {
             f"{best_act}+{best_perc}": (ACT[best_act], PERC[best_perc]),
             "ideal": (None, PERC["off"]),
         }
+        if f"{best_perc}_nobias" in PERC:
+            out[f"{best_act}+{best_perc}_nobias"] = (ACT[best_act], PERC[f"{best_perc}_nobias"])
+        return out
     raise SystemExit(f"unknown study {study}")
 
 

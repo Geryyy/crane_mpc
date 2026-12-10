@@ -39,7 +39,55 @@ Not matched yet: telescope at low speed (34 mm held out), rotator over transfers
 swings creep in the sim (3.6 vs 0.3 mrad). Tip encoder reads +26.7 mrad off the model hang, constant
 over poses (zero offset or pin play, not separable from joint data).
 
-## Calibration gate (step 7), v3 2026-12-10: passed, 15 of 15 rows
+## Calibration gate (step 7), v4 2026-12-10: passed, 15 of 15 rows
+
+    ./gate.py ~/cbs_replay_1118/gate/g4/r05_t25_s00/wall*.csv  # runs: g4/cal4.sh CFG (rRR_tTT_sSS)
+
+As-run config (`study.py` WORLD + CHAIN + EMPIRICAL): v3 with `--grasp-shift-sd 0` and the in-hand
+bias per axis, `sequence.IN_HAND_SD` radial 5 / tangential 25 mm (`--in-hand-bias 1`; the grid ran
+`--in-hand-bias R/23 T/23` on the old 23 mm, the same draws). 3 plans x 10 seeds; grid and scoring
+in `g4/cal_ana4.txt`.
+
+| term | sim along | v3 along | field along | sim cross | v3 cross | field cross |
+|---|---|---|---|---|---|---|
+| b | 13.7 [11.9, 15.5] | 12.8 | 13.5 [9.3, 24.7] | 14.2 [12.4, 16.1] | 12.0 | 11.9 [8.2, 21.8] |
+| c_short | 24.9 [21.9, 28.1] | 23.6 | 14.4 [9.9, 26.2] | 15.1 [12.4, 17.9] | 15.8 | 12.2 [8.4, 22.3] |
+| c_hang | 13.6 [10.7, 16.1] | 11.8 | 8.1 [5.6, 14.8] | 4.9 [4.0, 5.7] | 6.0 | 6.6 [4.6, 12.1] |
+| c_cmd | 13.3 [11.3, 15.2] | 12.7 | 9.1 [6.3, 16.6] | 6.9 [4.5, 8.8] | 8.7 | 4.9 [3.3, 8.9] |
+| d | 17.9 [15.1, 20.5] | 19.8 | 17.1 [11.5, 32.7] | 23.8 [20.2, 27.8] | 24.0 | 26.2 [17.7, 50.2] |
+| e | 25.0 [20.3, 29.4] | 28.9 | 18.6 [12.5, 35.6] | 21.0 [17.8, 24.4] | 25.3 | 27.0 [18.2, 51.7] |
+| f | 37.1 [30.0, 43.7] | 39.7 | 34.9 [23.6, 66.9] | 28.8 [20.3, 37.3] | 37.1 | 20.5 [13.8, 39.2] |
+| neighbour pitch, m | 0.916 [0.911, 0.921] | 0.917 | 0.930 (0.924-0.942, n 3) | | | |
+
+All rows pass (pitch on the +-10 mm band). Grasp offset lidar - FK TCP, sd in mm, sim pooled
+(within-wall) vs field 11-18 n 10 [chi2 95 %]:
+
+| | sim v4 | sim v3 | field |
+|---|---|---|---|
+| first pass radial | 15.3 (9.9) | 31.9 | 9.0 [6.2, 16.4] |
+| first pass tangential | 24.8 (26.1) | 34.1 | 25.0 [17.2, 45.6] |
+| first - pickup radial | **19.1** (11.3) | 32.5 | 29.9 [20.6, 54.6] |
+| first - pickup tangential | 29.4 (26.6) | 33.5 | 37.8 [26.0, 69.0] |
+| first - lift radial | 17.0 (8.9) | 25.2 | 17.6 [12.1, 32.1] |
+| first - lift tangential | **18.4** (6.9) | 27.3 | 37.3 [25.7, 68.1] |
+| in-hand yaw, mrad | 27.6 | 29.0 | 31.0 [21.3, 56.6] |
+
+Changelog v3 -> v4: in-hand bias isotropic 23 mm in K0 -> radial 5 / tangential 25 mm in the
+crane's radial/tangential frame at the reading (the frame of the grasp offset); grasp shift 10 -> 0
+mm. v3's first-pass radial 32 mm against the field's 9 is what drove it; the first-pass offset
+contains the bias, so radial must stay small. Grid radial 0 / 5 / 9, tangential 20 / 25, shift 0 /
+10 mm (11 cells, paired seeds): first-pass radial pooled 13.6 / 15.3 / 17.9 at shift 0, 17.7 /
+19.4 / 21.6 at 10 mm; the pooled sim sd carries a per-wall mount draw the field (one calibration)
+does not, within-wall it is 7.7 / 9.9 / 13.1. Shift 10 mm puts first-pass radial out at any bias,
+shift 0 leaves first - pickup radial 1.5 mm under the field interval: radial 5 / shift 0 is the
+cell inside on the first-pass rows; tangential 25 vs 20 puts first - pickup tangential inside.
+Gate terms are inside in every grid cell but r09_t20_s00 (c_hang cross). First - lift tangential
+is out in every cell: the bias is constant per grasp, so it cancels between lift and first pass,
+but the field moves 37 mm tangentially there (diagnostic only, nothing in the sequence uses the
+lift reading). A bias that changes with the pose between lift and place would carry it.
+Failures 8 of 86 placements (6 stroke early, 2 in-air final miss), 22 of 30 walls complete.
+
+### v3 2026-12-10: passed, 15 of 15 rows; first-pass radial grasp offset 32 vs 9 mm
 
     ./gate.py ~/cbs_replay_1118/gate/g3/s01_c12/wall*.csv  # runs: g3/run3.sh DIR PLAN SEED [flags]
 
@@ -113,8 +161,9 @@ offsets -> pitch; e cross is mostly refine - FK at load-off. Changelog, v1 table
 `~/cbs_replay_1118/gate/README.md`.
 
 
-`--in-hand-bias S` (empirical, off by default): every lidar reading of the block in the jaws is off
-by a per-placement xy draw, sd 23 mm x S per axis (`sequence.IN_HAND_SD`); the ground readings
+`--in-hand-bias S [S_t]` (empirical, off by default): every lidar reading of the block in the jaws is
+off by a per-placement draw, radial / tangential at the reading, sd `sequence.IN_HAND_SD` x S (v4 5 /
+25 mm; v3 23 mm isotropic in K0, sizing below); the ground readings
 (refine, the absolute-placement pickup) are not. Size: field refine - FK at load-off 26 / 28 mm RMS
 (n 11) against the sim's 13 / 13. Why a reading and not block motion at release: the field shows it
 as large on the bridges (-29, -35 mm along), whose studs leave 10 mm of play, and the in-air passes
@@ -131,12 +180,18 @@ lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 
     ./study.py A; ./study.py B; ./study.py C --best-act X; ./study.py D --best-act X --best-perc Y
     ~/cbs_replay_1118/studies/run_all.sh     # all four, best of A/B picked by true wall success
 
-Base = gate v3 (results `~/cbs_replay_1118/studies_v3`; v2 runs in `studies/`); A/B/C deployed cells
-reuse gate g3/s01_c12. B/off and D/ideal also drop the in-hand bias (a reading error). v3 best of A/B: step_db05 / tip_ideal (v2
-cmp0 / tip_ideal). True |f| < 50 mm per attempted block, v3 (v2): as run 47 (69) %, tip 54 (90),
-fully absolute column / tip 57 / 52 (44 / 42), step 53 (64), step_db05 63 (79), D best combo 72 (98),
-ideal 98 (97); table `paper_aic/data/studies/cells.csv`. The in-hand bias hits every in-air reading,
-tip and tip_ideal included, so in-air-loop cells lose most and the absolute cells (no in-air reading) gain. `run_wall.py --absolute-placement`: plan targets,
+Base = gate v4 (results `~/cbs_replay_1118/studies_v4`; v3 `studies_v3`, v2 `studies/`); A/B/C
+deployed cells reuse gate g4/r05_t25_s00. B/off and D/ideal also drop the in-hand bias (a reading
+error). Best of A/B, v4: cmp0 / tip_ideal (cmp0 and step_db0_cmp0 tie on walls 47 %, cmp0 by true
+f RMS 44.0 vs 44.3 mm; v3 step_db05, v2 cmp0). True |f| < 50 mm per attempted block, v4 (v3, v2):
+as run 54 (47, 69) %, tip 56 (54, 90), tip_ideal 74 (60, 90), cmp0 73 (56, 80), step_db05 72 (63,
+79), one-scan relative tip 78 (54, 91), fully absolute column / tip 57 / 44 (57 / 52, 44 / 42); on
+cmp0 one-scan tip 84, relative tip 79, plan targets column 77, fully absolute column 71; D best
+combo 86 (72, 98), ideal 100 (98, 97); table `paper_aic/data/studies/cells.csv`.
+Sensitivity `*_nobias` (B/tip, B/tip_ideal, D combo with `--in-hand-bias 0`: a tip lidar that does
+not see the bias, mechanism unknown): tip 56 -> 71, tip_ideal 74 -> 72, D 86 -> 88. With the v3
+isotropic 23 mm bias the in-air-loop cells lost most and the absolute cells tied; with v4's 5 mm
+radial the relative cells lead again. `run_wall.py --absolute-placement`: plan targets,
 no in-air loop, waypoint = target - pickup grasp offset (lidar - FK TCP before the transfer, held in
 the radial/tangential frame); one observing in-air scan for the budget terms only. The sim is not
 run-to-run deterministic (two daa37a1 runs of one seed differ from the second block on).

@@ -113,8 +113,10 @@ def arguments(argv):
     parser.add_argument(
         "--in-hand-bias",
         type=float,
-        default=0.0,
-        help="scale of the per-grasp lidar bias of the block in the jaws (sequence.IN_HAND_SD)",
+        nargs="+",
+        default=[0.0],
+        help="scale of the per-grasp lidar bias of the block in the jaws (sequence.IN_HAND_SD); "
+        "two values: radial, tangential",
     )
     parser.add_argument(
         "--plan-targets", action="store_true", help="every target from the plan"
