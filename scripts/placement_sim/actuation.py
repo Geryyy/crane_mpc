@@ -34,6 +34,8 @@ H >= v from sp up; boom lowering delivers ~3.5 mrad/s at any opening.
 until the pressure crosses the band (breakaway = running pressure), then moves the joint; a
 reversal crosses the whole band. Closed valve: pressure relaxes to rest. `--chain-compliance S`
 scales the compliance. `--chain-backlash`: rotator gear play, total travel.
+`--chain-creep`: empirical +theta1 slew creep while the boom lowers and |u_sw| < EDGE_V, rate
+drawn once per actuator build (= per placement in run_wall) from N(mean, sd), x S; cause unknown.
 """
 
 import copy
@@ -116,11 +118,13 @@ CHAIN = {
     "chain_compliance": {"sw": (2.69e-6, 5.65e-6), "sa": (0.44e-6, 0.44e-6)},  # rad/N m, m/N
     "chain_relax_s": {"sw": 1.0, "sa": 1.0},  # closed valve: pressure back to rest
     "chain_backlash": {"ro": 0.01},  # rad, total
+    "chain_creep": {"sw": (2.1e-4, 2.1e-4)},  # rad/s +theta1, (mean, sd over placements)
     "chain_p_A": {"ha": 160.0},  # bar, boom p_A when the segment has none
 }
 DEFAULTS.update(CHAIN)
 EDGE_V = 0.002  # rad/s (m/s): H deadband edge = sp where H reaches this
 MOVING_V = 0.0005  # rad/s (m/s): a start faster than this begins at the band edge
+_CREEP_RNG = []  # one generator per process, seeded from options.seed
 
 
 def add_arguments(parser) -> None:
@@ -143,7 +147,8 @@ def add_arguments(parser) -> None:
                        help="H deadband edges x SCALE")
     group.add_argument("--chain-compliance", type=float, default=1.0, metavar="SCALE")
     for name, what in (("hyst", "spool edge hysteresis"), ("floor", "edge flow"),
-                       ("band", "Coulomb band"), ("backlash", "rotator play")):
+                       ("band", "Coulomb band"), ("backlash", "rotator play"),
+                       ("creep", "slew creep while the boom lowers")):
         group.add_argument(f"--chain-{name}", type=float, nargs="?", const=1.0, default=None,
                            metavar="SCALE", help=what)
 
@@ -299,7 +304,8 @@ class Chain:
         p = parameters(options)
         self.table = psi.PSI_1116 if options.chain_psi == "1116" else None
         n = len(AXES)
-        on = {k: getattr(options, f"chain_{k}") for k in ("hyst", "floor", "band", "backlash")}
+        on = {k: getattr(options, f"chain_{k}")
+              for k in ("hyst", "floor", "band", "backlash", "creep")}
         self.h = []
         for a in AXES:
             sides = []
@@ -329,6 +335,13 @@ class Chain:
                 self.relax[i] = 1.0 / p["chain_relax_s"][a]
             if on["backlash"] is not None:
                 self.lost[i] += 0.5 * on["backlash"] * p["chain_backlash"].get(a, 0.0)
+        self.creep = np.zeros(n)
+        if on["creep"] is not None:
+            if not _CREEP_RNG:
+                _CREEP_RNG.append(np.random.default_rng(getattr(options, "seed", None) or 0))
+            for a, (mean, sd) in p["chain_creep"].items():
+                self.creep[AXES.index(a)] = on["creep"] * (
+                    mean + sd * _CREEP_RNG[0].standard_normal())
         self.n_delay = np.round(np.array([p["chain_dead_time_s"][a] for a in AXES])
                                 / self.dt).astype(int)
         lag = np.array([p["chain_lag_s"][a] for a in AXES])
@@ -403,7 +416,8 @@ class Chain:
         return self.inner.step(self.command(u), dq)
 
     def command(self, u) -> np.ndarray:
-        sp = self.delay(self.sp(np.asarray(u, float).reshape(len(AXES))))
+        u = np.asarray(u, float).reshape(len(AXES))
+        sp = self.delay(self.sp(u))
         target = np.empty(len(AXES))
         for i in range(len(AXES)):
             mag = abs(sp[i])
@@ -419,6 +433,8 @@ class Chain:
             self.taken[i] = min(high, max(low, taken))
             if sp[i] == 0.0:
                 self.taken[i] -= self.relax[i] * self.taken[i] * self.dt
+        if self.creep.any() and u[AXES.index("ha")] < 0.0:
+            out += np.where(np.abs(u) < EDGE_V, self.creep, 0.0)
         return out
 
 

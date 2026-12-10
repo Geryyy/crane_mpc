@@ -342,6 +342,7 @@ def main(argv=None) -> int:
                 "chain_band",
                 "chain_compliance",
                 "chain_backlash",
+                "chain_creep",
                 "passive_friction",
                 "passive_damping",
                 "passive_armature",

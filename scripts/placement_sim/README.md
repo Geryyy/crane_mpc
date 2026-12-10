@@ -20,6 +20,14 @@ Segments: `records/analysis_2026-11-18/replay/extract_replay.py` (bag host) -> `
   (rotator 10 mrad), `--chain-hyst` (spool edge hysteresis, slew 4 sp x1e3). Study knobs:
   `--chain-psi-step S` (step = S x the simulated valve's edge, so step + deadband 0 = no step), `--chain-deadband S`, `--chain-compliance S`, `chain_gain`.
   Run with `--act-chain --chain-floor --chain-band --chain-backlash`.
+- `--chain-creep S`: empirical stand-in for the stroke creep below, cause not modelled. While the
+  boom is commanded down (u_ha < 0) and |u_sw| < 2 mrad/s the slew gets a +theta1 velocity drawn
+  once per actuator build (per placement in run_wall, seeded by `--seed`) from N(0.21, 0.21)
+  mrad/s, x S. Measured as replay recorded - sim slew velocity over those samples, 8 training
+  place segments (pre-stroke descents creep too); with the boom not lowering the sim slew runs
+  ahead instead (-0.3 mrad/s, not modelled). Replay at the mean (sd 0): stroke slew deficit,
+  median over 11 places, -2.5 -> +0.5 mrad; train |error at load-off| 4.3 -> 1.5 mrad, the 3
+  held-out places 3.8 -> 8.8 (one outlier each way, n too small to tell).
 - `passive.py` — tip/tilt Coulomb friction 45 / 25 N m, payload com 0.95 m below K8, start at the
   model hang plus the recorded swing.
 
