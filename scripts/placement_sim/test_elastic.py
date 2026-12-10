@@ -66,3 +66,8 @@ def test_pendulum_stays_plumb_when_the_plant_reports_the_tip_sensor():
         tip_true, _ = el._fk(*el._args(reported, reported["theta2_boom_joint"] + d2, b))
         tcp_true = el._fk(*el._args(reported))[1] + el.truth_offset(reported, payload)
         np.testing.assert_allclose(tcp_true - tip_true, tcp - tip, atol=1e-4)
+
+
+def test_far_landing_reads_high_at_the_gate_like_the_field():
+    gate = -el.truth_offset(LOAD_OFF, 880.0)[2] + el.IN_AIR_HANG - 1.05  # BT: rigid FK - 1.05
+    assert 0.060 < gate < 0.110  # field +84 mm, landing_gate_1118.csv; 1.05 hang gave +127

@@ -224,7 +224,8 @@ class World:
         p.set_state(np.zeros(8))
         Rm = p.data.xmat[self.mount].reshape(3, 3)
         tcp_local = Rm.T @ (p.data.xpos[self.tcp] - p.data.xpos[self.mount])
-        self.hand_pos = tcp_local + np.array([0.0, 0.0, GRIP_Z])  # K8 z hangs down
+        hang = getattr(elastic, "IN_AIR_HANG", GRIP_Z)
+        self.hand_pos = tcp_local + np.array([0.0, 0.0, hang])  # K8 z hangs down
         m.body_pos[self.hand] = self.hand_pos
         for k in range(len(self.ids)):
             self.data.qpos[self.free[k] + 2] = (

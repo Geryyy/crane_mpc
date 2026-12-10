@@ -15,8 +15,10 @@ Offsets are in K0 (the sim's world); truck tilt is ignored (20 mrad on 11-18, 2 
 
 Plant use: MuJoCo is rigid, so its pendulum hangs plumb on the rigid chain. Report
 q6 + tip_reading_offset(q, payload) to the controller; the true TCP is then
-rigid FK(reported q) + truth_offset(reported q, payload). Separately the block sits SLIP_Z lower
-in the jaws once lifted than at the ground capture.
+rigid FK(reported q) + truth_offset(reported q, payload), and the block hangs IN_AIR_HANG under
+it. truth_offset's absolute level was fitted jointly with the hang (grasp offset per grasp), so it
+only matches the field with that hang: with the BT's nominal 1.05 m the block sits 35 mm too low
+and a 7 m landing reads 127 mm high at the gate instead of the field's 84.
 """
 
 import numpy as np
@@ -38,6 +40,8 @@ TIP_ZERO = (
     0.0174  # tip reads above plumb, 55 static hangs; 26.7 mrad before the bend term
 )
 SLIP_Z = 0.0256  # m, block lower in the jaws after lift, model F, CI [19, 32] mm
+HANG_CAPTURE = 0.989  # m, block centre under the true TCP at the ground capture, model F, sd 46 mm
+IN_AIR_HANG = HANG_CAPTURE + SLIP_Z  # the true hang to pair with truth_offset, not the BT's 1.05
 PAYLOAD_REF = 880.0  # kg, load terms scale linearly in mass
 LATERAL_K = (
     35e3  # N/m at the tip, sideways; passive fit, tilt armature 650 kg m^2 equivalent
