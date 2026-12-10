@@ -60,3 +60,13 @@ not make (open-loop replay 2.5 mrad short, median; truck tilt, spool hysteresis,
 d cross, f along; the neighbour held against c0_b0 through the stroke and the +36 mm release
 offsets -> pitch; e cross is mostly refine - FK at load-off. Changelog, v1 table and the evidence:
 `~/cbs_replay_1118/gate/README.md`.
+
+## Improvement studies (step 8)
+
+    ./study.py A; ./study.py B; ./study.py C --best-act X; ./study.py D --best-act X --best-perc Y
+    ~/cbs_replay_1118/studies/run_all.sh     # all four, best of A/B picked by true wall success
+
+Base = gate v2; A/B/C deployed cells reuse gate g2. `run_wall.py --absolute-placement`: plan targets,
+no in-air loop, waypoint = target - pickup grasp offset (lidar - FK TCP before the transfer, held in
+the radial/tangential frame); one observing in-air scan for the budget terms only. The sim is not
+run-to-run deterministic (two daa37a1 runs of one seed differ from the second block on).

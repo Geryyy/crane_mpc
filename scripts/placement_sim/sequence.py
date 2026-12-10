@@ -142,6 +142,9 @@ class Sequence:
 
     def _place(self):
         w, ev, T, A = self.w, self.ev, self.T, self.A
+        if self.o.absolute_placement:
+            self.phase("pickup")
+            g = self.pickup_offset()
         self.phase("transfer")
         a2b = np.r_[A, A2B_TCP_Z - GRIP_Z]
         self.execute(self.mv.a2b(w.q, w.plant.dq[[4, 5]], a2b, self.tool_yaw))
@@ -149,10 +152,16 @@ class Sequence:
         self.phase("approach")
         off = np.zeros(2)
         z_wp = T[2] + 0.75
+        if self.o.absolute_placement:
+            off = -(radial(A).T @ g)  # FK + pickup offset, no in-air loop
         if self.descend(A + off, z_wp) is not None:
             return self.early_contact()
-        within = False
-        for k in range(1, 5):
+        within = self.o.absolute_placement
+        if within:  # observe only, for the budget terms
+            m0 = w.t
+            meas = self.measure(self.block, 2.7)
+            ev["passes"].append((m0, w.t, meas, A - meas[:2]))
+        for k in range(1, 1 if within else 5):
             m0 = w.t
             meas = self.measure(self.block, 2.7)
             miss, ev["n_pass"] = A - meas[:2], k
@@ -190,6 +199,13 @@ class Sequence:
         if state != "landed":
             raise PlaceFailed(f"stroke {state}")
         self.release()
+
+    def pickup_offset(self):
+        """Grasp offset at pickup, lidar - FK TCP, in the radial/tangential frame."""
+        meas = self.measure(self.block, 2.7)
+        tcp = self.w.fk_tcp()[0][:2]
+        self.ev["g_pick"] = g = radial(tcp) @ (meas[:2] - tcp)
+        return g
 
     def entry(self):
         """SubTreePlaceEntry; returns a load-off state if a descent met something."""
@@ -274,6 +290,12 @@ class Sequence:
 gt_descend, gt_lift = 1, 4  # grip_trajectory phases
 
 
+def radial(xy):
+    """Rows: radial and tangential unit vectors at K0 xy."""
+    e = np.asarray(xy, float) / np.hypot(*xy)
+    return np.array([e, [-e[1], e[0]]])
+
+
 def budget(ev, log, T, yaw_t, A, u):
     """
     Return the field budget's terms (budget18.analyse) for one placement, measured and true.
@@ -289,6 +311,8 @@ def budget(ev, log, T, yaw_t, A, u):
         k: ev[k] for k in ("n_pass", "n_refly", "n_entries", "early", "settle_timeouts")
     }
     out["early_contacts"] = out.pop("early")
+    if "g_pick" in ev:
+        out["g_pick_radial_mm"], out["g_pick_tangential_mm"] = 1e3 * ev["g_pick"]
     if "within" not in ev:
         return out
 

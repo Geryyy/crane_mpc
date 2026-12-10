@@ -110,6 +110,14 @@ def arguments(argv):
         default=0.0,
         help="m along the jaw axis when the jaws open",
     )
+    parser.add_argument(
+        "--plan-targets", action="store_true", help="every target from the plan"
+    )
+    parser.add_argument(
+        "--absolute-placement",
+        action="store_true",
+        help="plan targets, no in-air loop: FK + pickup grasp offset (radial/tangential)",
+    )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
@@ -188,6 +196,11 @@ def main(argv=None) -> int:
     started, rows, placed, previous = time.perf_counter(), [], {}, None
     for item, block in zip(items, blocks):
         slot = item["id"]
+        if options.plan_targets or options.absolute_placement:
+            item = {
+                "absolute_position": item.get("fallback_absolute_position"),
+                **item,
+            }
         T_w, yaw_w, A_w, previous_next = targets(item, previous, placed)
         previous = previous_next
         T, A, yaw = W.to_k0(T_w), W.to_k0(A_w), W.wrap(yaw_w + np.pi)

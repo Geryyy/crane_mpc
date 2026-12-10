@@ -3,15 +3,13 @@
 Improvement studies on the placement sim (issue 363 step 8): 3 field wall plans x N seeds per cell.
 
     ./study.py A                       # all cells of study A, 20 seeds, 6 workers
-    ./study.py C --cells abs_tip_dep --seeds 1 --plans wall_2_1_d45 --workers 1   # smoke
+    ./study.py C --cells absplace_tip_dep --seeds 1 --plans wall_2_1_d45 --workers 1   # smoke
     ./study.py C --best-act step_db0 --best-perc tip_ideal    # 'best of A/B' named explicitly
     ./study.py --list
 
-Base = the gate's as-run config (gate/run.sh); a cell adds or replaces flags. Results:
-<root>/<study>/<cell>/<plan>_s<seed>.{csv,log}; a csv present = done (resumable), flags.txt pins
-the cell's config and a mismatch stops the run. `abs` cells take targets from the plan
-(fallback_absolute_position) instead of the refined start block: run_wall has no flag for it,
-so `study.py _wall` patches run_wall.targets.
+Base = gate v2 (gate/run2.sh): the deployed cell of A, B and C is the gate's g2 run. A cell adds
+or replaces flags. Results: <root>/<study>/<cell>/<plan>_s<seed>.{csv,log}; a csv present = done
+(resumable), flags.txt pins the cell's config and a mismatch stops the run.
 """
 
 import argparse
@@ -23,8 +21,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PLANS = ("wall_2_1_d45", "wall_2_1_rot90", "wall_2_1_store")
 ROOT = Path.home() / "cbs_replay_1118" / "studies"
-WORLD = ["--perception", "perception", "--elastic", "elastic", "--grasp-yaw-sd", "0.030",
-         "--grasp-shift-sd", "0.04", "--release-shift", "-0.013"]
+WORLD = ["--perception", "perception", "--elastic", "elastic", "--grasp-yaw-mean", "-0.014",
+         "--grasp-yaw-sd", "0.0265", "--grasp-shift-sd", "0.04"]
 EMPIRICAL = ["--act-map", "--act-delay", "--act-stick"]  # boom, arm, telescope, rotator
 CHAIN = ["--act-chain", "--chain-axes", "sw", "--chain-band"]  # slew
 CLOUD = ("noise", "sampling", "distortion", "merge")  # point-cloud sources, 'noise' below
@@ -60,7 +58,8 @@ PERC = {  # column mount unless named
 }
 MODE = {
     "rel": [],  # as deployed: lidar through FK, neighbours relative to the refined start block
-    "abs": ["--plan-targets"],  # targets from the plan
+    "abs": ["--plan-targets"],  # targets from the plan, in-air loop kept
+    "absplace": ["--absolute-placement"],  # plan targets, FK + pickup grasp offset, no loop
     "scan": ["--measure", "relative"],  # one-scan relative: frame errors cancel
 }
 
@@ -93,35 +92,14 @@ def run_one(job):
     out, args = job
     log = out.with_suffix(".log")
     with log.open("w") as f:
-        code = subprocess.call([sys.executable, str(HERE / "study.py"), "_wall", *args,
+        code = subprocess.call([sys.executable, str(HERE / "run_wall.py"), *args,
                                 "--out", str(out)], stdout=f, stderr=subprocess.STDOUT)
     print(f"{'ok ' if out.exists() else 'FAILED'} {out.parent.name}/{out.name} exit {code}",
           flush=True)
     return out.exists()
 
 
-def wall(argv):
-    """run_wall with --plan-targets: every target from the plan, nothing relative."""
-    sys.path.insert(0, str(HERE))
-    import run_wall
-
-    if "--plan-targets" in argv:
-        argv = [a for a in argv if a != "--plan-targets"]
-        relative = run_wall.targets
-
-        def from_plan(item, previous, placed):
-            if "absolute_position" not in item:
-                item = {**item, "absolute_position": item["fallback_absolute_position"]}
-            return relative(item, previous, placed)
-
-        run_wall.targets = from_plan
-    return run_wall.main(argv)
-
-
 def main(argv=None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["_wall"]:
-        return wall(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("study", nargs="?", choices=("A", "B", "C", "D"))
