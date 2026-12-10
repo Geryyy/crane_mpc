@@ -18,7 +18,7 @@ Segments: `records/analysis_2026-11-18/replay/extract_replay.py` (bag host) -> `
   `--chain-floor` (boom lowering ~3.5 mrad/s at any opening), `--chain-band` (Coulomb band x oil
   compliance from `friction/`: slew 4.5/6.7 mrad, telescope 4.5 mm per start), `--chain-backlash`
   (rotator 10 mrad), `--chain-hyst` (spool edge hysteresis, slew 4 sp x1e3). Study knobs:
-  `--chain-psi-step S` (step = S x H edge), `--chain-deadband S`, `--chain-compliance S`, `chain_gain`.
+  `--chain-psi-step S` (step = S x the simulated valve's edge, so step + deadband 0 = no step), `--chain-deadband S`, `--chain-compliance S`, `chain_gain`.
   Run with `--act-chain --chain-floor --chain-band --chain-backlash`.
 - `passive.py` — tip/tilt Coulomb friction 45 / 25 N m, payload com 0.95 m below K8, start at the
   model hang plus the recorded swing.

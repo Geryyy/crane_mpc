@@ -30,12 +30,13 @@ OFF = CLOUD + ("angle_scale", "mount", "encoder_scale", "direction", "fk_chain")
 
 ACT = {  # slew chain knobs; boom..rotator stay empirical
     "deployed": [],
-    "step": ["--chain-psi-step", "1.0"],
-    "db05": ["--chain-deadband", "0.5"],
+    "step": ["--chain-psi-step", "1.0"],  # Psi re-matched to today's valve: step onto its edge
+    "db05": ["--chain-deadband", "0.5"],  # better valve, deployed Psi: over-compensates
     "db0": ["--chain-deadband", "0"],
-    "cmp05": ["--chain-compliance", "0.5"],
+    "cmp05": ["--chain-compliance", "0.5"],  # less lost motion
     "cmp0": ["--chain-compliance", "0"],
-    "step_db0": ["--chain-psi-step", "1.0", "--chain-deadband", "0"],
+    "step_db05": ["--chain-psi-step", "1.0", "--chain-deadband", "0.5"],  # Psi re-matched
+    "step_db0": ["--chain-psi-step", "1.0", "--chain-deadband", "0"],  # no step, continuous
     "step_cmp0": ["--chain-psi-step", "1.0", "--chain-compliance", "0"],
     "step_db0_cmp0": [
         "--chain-psi-step", "1.0", "--chain-deadband", "0", "--chain-compliance", "0"],

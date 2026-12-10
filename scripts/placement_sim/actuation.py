@@ -23,7 +23,8 @@ Chain (`--act-chain S`, exclusive with the above): the physical command chain
 H is the measured static valve curve (`records/analysis_2026-11-18/replay/hydraulics_H/
 curve.csv`, 11-16 + 11-18 pooled, campaign above, isotonic), x S. C3 runs without Psi gain and
 dead time. Study knobs in hydraulic terms: `--chain-psi` table, `--chain-psi-step` (step at
-u = 0+ set to S x H edge), `--chain-deadband` (H edges x S), H gains via `--act-params`
+u = 0+ set to S x the edge of the valve simulated, i.e. x the deadband scale), `--chain-deadband`
+(H edges x S, continuous: db 0 opens from v = 0), H gains via `--act-params`
 `chain_gain`. Dynamic elements (`records/analysis_2026-11-18/friction/`), off unless given,
 value = scale:
 `--chain-hyst`: spool edge hysteresis; with |sp| falling H reads up to `chain_hyst` further open.
@@ -137,7 +138,7 @@ def add_arguments(parser) -> None:
                        help="axes the chain drives, the rest the --act-* layer; default all")
     group.add_argument("--chain-psi", choices=("1118", "1116"), default="1118")
     group.add_argument("--chain-psi-step", type=float, default=None, metavar="SCALE",
-                       help="Psi step at u = 0+ set to SCALE x H edge; default as deployed")
+                       help="Psi step at u = 0+ = SCALE x the scaled H edge; default deployed")
     group.add_argument("--chain-deadband", type=float, default=1.0, metavar="SCALE",
                        help="H deadband edges x SCALE")
     group.add_argument("--chain-compliance", type=float, default=1.0, metavar="SCALE")
@@ -315,6 +316,8 @@ class Chain:
                                for a in AXES])
         self.psi_step = options.chain_psi_step
         self.db = options.chain_deadband
+        if not 0.0 <= self.db < 2.0:
+            raise SystemExit("--chain-deadband: 0 <= scale < 2")
         self.hyst = np.array([0.0 if on["hyst"] is None else 1e-3 * on["hyst"]
                               * p["chain_hyst"].get(a, 0.0) for a in AXES])
         self.lost = np.zeros((n, 2))  # travel taken up before the joint moves, +, -
@@ -366,21 +369,28 @@ class Chain:
         if self.psi_step is not None:
             side = (u < 0).astype(int)
             idx = np.arange(len(AXES))
-            shift = self.psi_step * self.edge[idx, side] - self.step0[idx, side]
+            shift = self.psi_step * self.db * self.edge[idx, side] - self.step0[idx, side]
             out = np.where(u != 0.0, out + np.sign(u) * shift, 0.0)
         self._last = (u.copy(), out)
         return out
 
     def H(self, i, sp, reach) -> float:
-        """H at |sp| = reach, deadband edge at --chain-deadband x the measured one."""
+        """H at |sp| = reach, edge s (H = EDGE_V) moved to db x s: [0, s] squeezed into [0, db s],
+        [s, 2 s] stretched over [db s, 2 s], v pulled down by (1 - db) H(s) fading out by 2 s, so
+        H stays continuous and db 0 opens from v = 0. Measured from 2 s up."""
         if sp == 0.0:
             return 0.0
         j = int(sp < 0)
         x, y = self.h[i][j]
         e, s = reach, self.edge[i, j]
-        if self.db != 1.0 and s > 0.0:  # edge to db x s, fading out by 2 s
-            e = max(0.0, e + s * (1.0 - self.db) * min(1.0, max(0.0, 2.0 - e / s)))
-        v = np.interp(e, x, y) if e <= x[-1] else y[-1] * e / x[-1]
+        if self.db == 1.0 or s <= 0.0 or e >= 2.0 * s:
+            v = np.interp(e, x, y) if e <= x[-1] else y[-1] * e / x[-1]
+        elif e < self.db * s:
+            v = self.db * np.interp(e / self.db, x, y)
+        else:
+            k = self.db * s
+            w = (2.0 * s - e) / (2.0 * s - k)
+            v = np.interp(s + (e - k) * s / (2.0 * s - k), x, y) - (1.0 - self.db) * EDGE_V * w
         return float(np.copysign(v, sp))
 
     def delay(self, sp) -> np.ndarray:
