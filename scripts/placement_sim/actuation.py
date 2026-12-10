@@ -376,22 +376,22 @@ class Chain:
 
     def H(self, i, sp, reach) -> float:
         """H at |sp| = reach, edge s (H = EDGE_V) moved to db x s: [0, s] squeezed into [0, db s],
-        [s, 2 s] stretched over [db s, 2 s], v pulled down by (1 - db) H(s) fading out by 2 s, so
-        H stays continuous and db 0 opens from v = 0. Measured from 2 s up."""
+        the curve above shifted down by (1 - db) s, v less (1 - db) EDGE_V fading out by 2 s so
+        H stays continuous and db 0 opens from v = 0."""
         if sp == 0.0:
             return 0.0
         j = int(sp < 0)
         x, y = self.h[i][j]
         e, s = reach, self.edge[i, j]
-        if self.db == 1.0 or s <= 0.0 or e >= 2.0 * s:
-            v = np.interp(e, x, y) if e <= x[-1] else y[-1] * e / x[-1]
-        elif e < self.db * s:
-            v = self.db * np.interp(e / self.db, x, y)
-        else:
+        lower = 0.0
+        if self.db != 1.0 and s > 0.0:
             k = self.db * s
-            w = (2.0 * s - e) / (2.0 * s - k)
-            v = np.interp(s + (e - k) * s / (2.0 * s - k), x, y) - (1.0 - self.db) * EDGE_V * w
-        return float(np.copysign(v, sp))
+            if e < k:
+                return float(np.copysign(self.db * np.interp(e / self.db, x, y), sp))
+            lower = (1.0 - self.db) * EDGE_V * max(0.0, (2.0 * s - e) / (2.0 * s - k))
+            e += s - k
+        v = np.interp(e, x, y) if e <= x[-1] else y[-1] * e / x[-1]
+        return float(np.copysign(v - lower, sp))
 
     def delay(self, sp) -> np.ndarray:
         size = len(self.history)
