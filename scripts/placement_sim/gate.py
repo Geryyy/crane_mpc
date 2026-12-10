@@ -23,10 +23,10 @@ FIELD_PITCH = (0.942, 0.925, 0.924)  # m, run2/3/5 c0_b1, budget_per_placement_1
 # carries -20 mrad x block height (13 / 25 mm at course / bridge level), c_cmd the opposite.
 # Field RMS [chi2 95 %] with the true height; raw: 16.1 / 16.0 and 9.7 / 11.3 mm.
 FIELD_FIX = {
-    ("c_hang", "along"): (8.0, 5.5, 14.7),
-    ("c_hang", "cross"): (6.3, 4.4, 11.6),
-    ("c_cmd", "along"): (8.5, 5.8, 15.5),
-    ("c_cmd", "cross"): (5.7, 3.9, 10.4),
+    ("c_hang", "along"): (8.1, 5.6, 14.8),
+    ("c_hang", "cross"): (6.6, 4.6, 12.1),
+    ("c_cmd", "along"): (9.1, 6.3, 16.6),
+    ("c_cmd", "cross"): (4.9, 3.3, 8.9),
 }
 
 
