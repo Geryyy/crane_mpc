@@ -333,6 +333,7 @@ def main(argv=None) -> int:
                 "act_stick",
                 "act_params",
                 "act_chain",
+                "chain_axes",
                 "chain_psi",
                 "chain_psi_step",
                 "chain_deadband",

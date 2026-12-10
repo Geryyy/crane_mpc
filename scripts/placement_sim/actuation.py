@@ -133,6 +133,8 @@ def add_arguments(parser) -> None:
                        help="file or inline json overriding the tables by key")
     group.add_argument("--act-chain", type=float, nargs="?", const=1.0, default=None,
                        metavar="SCALE", help="u -> Psi -> H -> C3 instead; value = H gain")
+    group.add_argument("--chain-axes", default=None, metavar="AX,AX",
+                       help="axes the chain drives, the rest the --act-* layer; default all")
     group.add_argument("--chain-psi", choices=("1118", "1116"), default="1118")
     group.add_argument("--chain-psi-step", type=float, default=None, metavar="SCALE",
                        help="Psi step at u = 0+ set to SCALE x H edge; default as deployed")
@@ -160,10 +162,21 @@ def active(options) -> bool:
                for n in ("map", "delay", "stick", "chain"))
 
 
+def chain_axes(options) -> np.ndarray:
+    """Mask of the axes the chain drives."""
+    names = getattr(options, "chain_axes", None)
+    names = AXES if names is None else names.split(",")
+    if set(names) - set(AXES):
+        raise SystemExit(f"--chain-axes: unknown {sorted(set(names) - set(AXES))}, known {AXES}")
+    return np.isin(AXES, names)
+
+
 def chain_on(options) -> bool:
     if getattr(options, "act_chain", None) is None:
         return False
-    if any(getattr(options, f"act_{n}", None) is not None for n in ("map", "delay", "stick")):
+    if chain_axes(options).all() and any(
+        getattr(options, f"act_{n}", None) is not None for n in ("map", "delay", "stick")
+    ):
         raise SystemExit("--act-chain replaces --act-map/--act-delay/--act-stick")
     return True
 
@@ -184,7 +197,9 @@ def chain_options(options):
 def wrap(actuator, options, timestep):
     """`actuator` itself when every element is off, so the plant is bit-identical."""
     if chain_on(options):
-        return Chain(actuator, options, timestep)
+        if chain_axes(options).all():
+            return Chain(actuator, options, timestep)
+        return Hybrid(actuator, options, timestep)
     return Actuation(actuator, options, timestep) if active(options) else actuator
 
 
@@ -258,9 +273,11 @@ class Actuation:
                     out[i] = 0.0
         return out
 
+    def command(self, u) -> np.ndarray:
+        return self.stick(self.delay(self.shape(np.asarray(u, float).reshape(len(AXES)))))
+
     def step(self, u, dq) -> np.ndarray:
-        command = self.stick(self.delay(self.shape(np.asarray(u, float).reshape(len(AXES)))))
-        return self.inner.step(command, dq)
+        return self.inner.step(self.command(u), dq)
 
 
 def floor(x, y, at, v):
@@ -373,6 +390,9 @@ class Chain:
         return self.history[(self.head - self.n_delay) % size, np.arange(len(AXES))]
 
     def step(self, u, dq) -> np.ndarray:
+        return self.inner.step(self.command(u), dq)
+
+    def command(self, u) -> np.ndarray:
         sp = self.delay(self.sp(np.asarray(u, float).reshape(len(AXES))))
         target = np.empty(len(AXES))
         for i in range(len(AXES)):
@@ -389,4 +409,27 @@ class Chain:
             self.taken[i] = min(high, max(low, taken))
             if sp[i] == 0.0:
                 self.taken[i] -= self.relax[i] * self.taken[i] * self.dt
+        return out
+
+
+class Hybrid:
+    """--chain-axes through the chain, the other axes through the --act-* layer."""
+
+    def __init__(self, inner, options, timestep) -> None:
+        self.inner, self.mask = inner, chain_axes(options)
+        self.chain = Chain(inner, options, timestep)
+        self.empirical = Actuation(inner, options, timestep)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def observe(self, p_a) -> None:
+        self.chain.observe(p_a)
+
+    def reset(self, tau=None, u=None) -> None:
+        self.chain.reset(tau, u)
+        self.empirical.reset(tau, u)
+
+    def step(self, u, dq) -> np.ndarray:
+        out = np.where(self.mask, self.chain.command(u), self.empirical.command(u))
         return self.inner.step(out, dq)
