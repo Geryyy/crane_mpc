@@ -70,3 +70,14 @@ Base = gate v2; A/B/C deployed cells reuse gate g2. `run_wall.py --absolute-plac
 no in-air loop, waypoint = target - pickup grasp offset (lidar - FK TCP before the transfer, held in
 the radial/tangential frame); one observing in-air scan for the budget terms only. The sim is not
 run-to-run deterministic (two daa37a1 runs of one seed differ from the second block on).
+
+Study A slew machines (chain knobs; `study.py --list`): `db05`/`db0` = better valve (overlap x 0.5 / 0),
+deployed Psi -> over-compensation, the Psi step now lands 9-15 mrad/s into the flow; `step` = Psi
+re-matched on today's valve (step onto the H = 2 mrad/s edge, both sides); `step_db05`/`step_db0` =
+better valve, Psi re-matched (step x the scaled edge, db 0: no step, continuous from v = 0);
+`cmp05`/`cmp0` = less / no lost motion; `step_cmp0`, `step_db0_cmp0` combinations. Before eb5aaa0
+the step ignored the deadband scale and db 0 left a 16 mrad/s jump at u = 0+: step_db0 / db0 runs
+from then are invalid. Genuine, kept: a symmetric step is a 2 mrad/s relay at u = 0; with the
+P-only slew JTC it overshoots -theta1 corrections across the lost-motion band (`step`: in-air loop
+misses alternate +-80 mm on wall_2_1_store) and, with no lost motion (`step_cmp0`), locks onto the
+2.8 s pendulum and hunts up to 100+ mrad.
