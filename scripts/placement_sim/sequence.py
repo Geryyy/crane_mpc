@@ -155,9 +155,8 @@ class Sequence:
 
     def _place(self):
         w, ev, T, A = self.w, self.ev, self.T, self.A
-        if self.o.absolute_placement:
-            self.phase("pickup")
-            g = self.pickup_offset()
+        self.phase("pickup")
+        g = self.pickup_offset()
         self.phase("transfer")
         a2b = np.r_[A, A2B_TCP_Z - GRIP_Z]
         self.execute(self.mv.a2b(w.q, w.plant.dq[[4, 5]], a2b, self.tool_yaw))
@@ -214,10 +213,14 @@ class Sequence:
         self.release()
 
     def pickup_offset(self):
-        """Grasp offset at pickup, lidar - FK TCP, in the radial/tangential frame."""
+        """Grasp offset at pickup, lidar - FK TCP, in the radial/tangential frame.
+
+        g_lift: the same reading as one of the block in the jaws (field 'lift').
+        """
         meas = self.measure(self.block, 2.7, ground=True)
         tcp = self.w.fk_tcp()[0][:2]
         self.ev["g_pick"] = g = radial(tcp) @ (meas[:2] - tcp)
+        self.ev["g_lift"] = g + radial(tcp) @ self.bias
         return g
 
     def entry(self):
@@ -324,8 +327,16 @@ def budget(ev, log, T, yaw_t, A, u):
         k: ev[k] for k in ("n_pass", "n_refly", "n_entries", "early", "settle_timeouts")
     }
     out["early_contacts"] = out.pop("early")
-    if "g_pick" in ev:
-        out["g_pick_radial_mm"], out["g_pick_tangential_mm"] = 1e3 * ev["g_pick"]
+    for k in ("g_pick", "g_lift"):
+        if k in ev:
+            out[f"{k}_radial_mm"], out[f"{k}_tangential_mm"] = 1e3 * ev[k]
+    if ev["passes"]:  # field first_air: lidar - FK TCP at the first in-air pass
+        m0, m1, meas, _ = ev["passes"][0]
+        i, j = np.searchsorted(t, m0), np.searchsorted(t, m1)
+        tcp = L[i : max(j, i + 1), LOG["tcp"]].mean(axis=0)[:2]
+        out["g_first_radial_mm"], out["g_first_tangential_mm"] = 1e3 * (
+            radial(tcp) @ (meas[:2] - tcp)
+        )
     if "within" not in ev:
         return out
 

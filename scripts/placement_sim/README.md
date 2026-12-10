@@ -39,7 +39,50 @@ Not matched yet: telescope at low speed (34 mm held out), rotator over transfers
 swings creep in the sim (3.6 vs 0.3 mrad). Tip encoder reads +26.7 mrad off the model hang, constant
 over poses (zero offset or pin play, not separable from joint data).
 
-## Calibration gate (step 7), v2 2026-12-10: not passed, 10 of 14 terms
+## Calibration gate (step 7), v3 2026-12-10: passed, 15 of 15 rows
+
+    ./gate.py ~/cbs_replay_1118/gate/g3/s01_c12/wall*.csv  # runs: g3/run3.sh DIR PLAN SEED [flags]
+
+As-run config (`study.py` WORLD + CHAIN + EMPIRICAL): `--perception perception --elastic elastic
+--act-chain --chain-axes sw --chain-band --chain-creep --act-params '{"chain_creep": {"sw": [0.0003,
+0.00047]}}' --act-map --act-delay --act-stick --in-hand-bias 1 --grasp-yaw-mean -0.02 --grasp-yaw-sd
+0.0265 --grasp-shift-sd 0.01`. 3 plans x 10 seeds; grid and its scoring in `g3/cal_ana.txt`.
+
+| term | sim along | field along | | sim cross | field cross | |
+|---|---|---|---|---|---|---|
+| b | 12.8 [11.1, 14.3] | 13.5 [9.3, 24.7] | pass | 12.0 [10.5, 13.4] | 11.9 [8.2, 21.8] | pass |
+| c_short | 23.6 [20.9, 25.9] | 14.4 [9.9, 26.2] | pass | 15.8 [13.1, 18.5] | 12.2 [8.4, 22.3] | pass |
+| c_hang | 11.8 [9.2, 14.1] | 8.1 [5.6, 14.8] | pass | 6.0 [5.2, 7.0] | 6.6 [4.6, 12.1] | pass |
+| c_cmd | 12.7 [10.6, 14.6] | 9.1 [6.3, 16.6] | pass | 8.7 [6.7, 10.5] | 4.9 [3.3, 8.9] | pass |
+| d | 19.8 [16.3, 23.3] | 17.1 [11.5, 32.7] | pass | 24.0 [20.1, 28.5] | 26.2 [17.7, 50.2] | pass |
+| e | 28.9 [24.9, 32.3] | 18.6 [12.5, 35.6] | pass | 25.3 [20.6, 29.7] | 27.0 [18.2, 51.7] | pass |
+| f | 39.7 [32.0, 46.8] | 34.9 [23.6, 66.9] | pass | 37.1 [29.5, 44.5] | 20.5 [13.8, 39.2] | pass |
+| neighbour pitch, m | 0.917 [0.908, 0.928] | 0.930 (0.924-0.942, n 3) | pass, +-10 mm band | | | |
+
+Changelog v2 -> v3: + `--chain-creep` (all-12 distribution), + `--in-hand-bias 1`, grasp yaw mean
+-14 -> -20 mrad, grasp shift sd 40 -> 10 mm (calibrated below), every placement now takes the pickup
+reading (2.7 s hold at the transfer start; csv `g_pick`, `g_lift`, `g_first`). Creep: 8-place
+N(0.21, 0.21) gives d cross 19.1 [16.6, 21.5], f along 34.8; all-12 N(0.30, 0.47) d cross 24.0
+[20.1, 28.5], f along 39.7 [32.0, 46.8], both inside the field interval; all-12 is the one whose sim
+interval holds both field values.
+
+Grasp shift, calibrated on the grasp offset lidar - FK TCP (radial / tangential, field: records
+`analysis_2026-11-18/grasp_offset`, 11-18, n 10). sd in mm, sim (shift 0 / 10 / 20 mm) vs field
+[chi2 95 %]: first in-air pass radial 30 / 32 / 39 vs 9 [6, 16], tangential 25 / 34 / 35 vs 25
+[17, 46]; first pass - pickup 34 / 33 / 40 and 28 / 34 / 37 vs 30 [21, 55] and 38 [26, 69]; first
+pass - lift (pickup reading + the in-hand bias) 21 / 25 / 33 and 22 / 27 / 32 vs 18 [12, 32] and 37
+[26, 68]. 0 leaves first - lift tangential low, 20 mm first - lift radial high; 10 mm holds all but
+first-pass radial, which no shift reaches: the isotropic 23 mm in-hand bias alone exceeds the
+field's 9 mm. Yaw at the in-air pass -19 sd 29 vs field -21 sd 31 mrad.
+
+Remaining misses: pitch 0.917 sits at the band's lower edge (field mean 0.930, true 0.916); first-pass
+radial scatter (above); field c_short along and e along sit low in their sim intervals. Failures 9 of
+85 placements (5 stroke early, 3 in-air final miss, 1 early contact; 5 neighbours, 4 bridges), 21 of
+30 walls complete (v2 3 of 89, field 2 of 12): the in-hand bias moves blocks onto the studs.
+The field radial grasp offset carries a constant -35 mm from pickup on (lidar vs FK calibration), not
+modelled; the sim's -18 mm radial mean at the first pass is its own frame error.
+
+### v2 2026-12-10: not passed, 10 of 14 terms
 
     ./gate.py ~/cbs_replay_1118/gate/g2/wall*.csv     # runs: ~/cbs_replay_1118/gate/run2.sh PLAN SEED
 
@@ -69,6 +112,7 @@ d cross, f along; the neighbour held against c0_b0 through the stroke and the +3
 offsets -> pitch; e cross is mostly refine - FK at load-off. Changelog, v1 table and the evidence:
 `~/cbs_replay_1118/gate/README.md`.
 
+
 `--in-hand-bias S` (empirical, off by default): every lidar reading of the block in the jaws is off
 by a per-placement xy draw, sd 23 mm x S per axis (`sequence.IN_HAND_SD`); the ground readings
 (refine, the absolute-placement pickup) are not. Size: field refine - FK at load-off 26 / 28 mm RMS
@@ -87,7 +131,8 @@ lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 
     ./study.py A; ./study.py B; ./study.py C --best-act X; ./study.py D --best-act X --best-perc Y
     ~/cbs_replay_1118/studies/run_all.sh     # all four, best of A/B picked by true wall success
 
-Base = gate v2; A/B/C deployed cells reuse gate g2. `run_wall.py --absolute-placement`: plan targets,
+Base = gate v3 (results `~/cbs_replay_1118/studies_v3`; v2 runs in `studies/`); A/B/C deployed cells
+reuse gate g3/s01_c12. B/off and D/ideal also drop the in-hand bias (a reading error). `run_wall.py --absolute-placement`: plan targets,
 no in-air loop, waypoint = target - pickup grasp offset (lidar - FK TCP before the transfer, held in
 the radial/tangential frame); one observing in-air scan for the budget terms only. The sim is not
 run-to-run deterministic (two daa37a1 runs of one seed differ from the second block on).
