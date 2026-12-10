@@ -69,6 +69,19 @@ d cross, f along; the neighbour held against c0_b0 through the stroke and the +3
 offsets -> pitch; e cross is mostly refine - FK at load-off. Changelog, v1 table and the evidence:
 `~/cbs_replay_1118/gate/README.md`.
 
+`--in-hand-bias S` (empirical, off by default): every lidar reading of the block in the jaws is off
+by a per-placement xy draw, sd 23 mm x S per axis (`sequence.IN_HAND_SD`); the ground readings
+(refine, the absolute-placement pickup) are not. Size: field refine - FK at load-off 26 / 28 mm RMS
+(n 11) against the sim's 13 / 13. Why a reading and not block motion at release: the field shows it
+as large on the bridges (-29, -35 mm along), whose studs leave 10 mm of play, and the in-air passes
+repeat to a few mm (constant per grasp). Mechanism (gripper occlusion of the top face, compliance
+below the tilt encoder) not identified. Check, as-run + `--in-hand-bias 1`, 24 walls (seeds 0-7):
+e 26.7 / 22.6, f 30.6 / 24.1 mm, all four inside the field interval (were e cross 14.0 low, f along
+20.2 low); pitch unchanged 0.912 (true 0.909 -> 0.913); failures 7 of 67 placements (base 3 of 89;
+field 2 of 12), more bridges stopping high on the studs as run2's. Pitch stays open: the sim neighbour
+lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 (run3) and 38 mm
+(run2) beyond it at the leading corner; no measured mechanism.
+
 ## Improvement studies (step 8)
 
     ./study.py A; ./study.py B; ./study.py C --best-act X; ./study.py D --best-act X --best-perc Y

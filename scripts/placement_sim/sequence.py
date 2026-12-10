@@ -21,6 +21,7 @@ SETTLE_TIMEOUT = 60.0  # s
 LIFT_SD = 3.0  # subtree_lift: slow_down x3
 TD_SCALE = 4.4  # stroke slow_down, SubTreePlaceFinish
 JAWS_S = 1.9  # s, q9 0.15 m at 0.10 m/s, 0.25 m/s^2
+IN_HAND_SD = 0.023  # m per axis: field refine - FK at load-off 26 / 28 mm RMS less the sim's 13
 
 
 class PlaceFailed(Exception):
@@ -74,8 +75,12 @@ class Sequence:
         ok = self.run(SETTLE_TIMEOUT, calm)
         self.ev["settle_timeouts"] += not ok
 
-    def measure(self, block, window):
-        """Mean of the perception over `window` s at 10 Hz, JTC holding; no detection fails."""
+    def measure(self, block, window, ground=False):
+        """Mean of the perception over `window` s at 10 Hz, JTC holding; no detection fails.
+
+        A reading of the block in the jaws carries the placement's in-hand bias; `ground`: the
+        sim's stand-in for a reading of the block on the ground (pickup), none.
+        """
         w, out = self.w, []
         for _ in range(max(1, int(round(window / 0.1)))):
             self.run(0.1)
@@ -88,7 +93,10 @@ class Sequence:
             raise PlaceFailed("no detection")
         out = np.array(out)
         out[:, 3] = out[0, 3] + wrap(out[:, 3] - out[0, 3])
-        return out.mean(axis=0)
+        out = out.mean(axis=0)
+        if block == self.w.carried and not ground:
+            out[:2] += self.bias
+        return out
 
     def descend(self, xy, z):
         """SubTreeDescendTo, loaded: grip move watched for load-off, then the settle gate."""
@@ -120,6 +128,11 @@ class Sequence:
         now = np.arctan2(R[1, 1], R[0, 1])  # phi_tool: jaw (TCP y) heading
         self.tool_yaw = now + wrap(yaw + np.pi / 2 - now, np.pi)  # OptimizeTargetAngle
         self.block, self.cmds = block, []
+        self.bias = (
+            self.w.rng.normal(0.0, self.o.in_hand_bias * IN_HAND_SD, 2)
+            if self.o.in_hand_bias
+            else np.zeros(2)
+        )
         ev = self.ev = {
             "block": block,
             "phases": [],
@@ -202,7 +215,7 @@ class Sequence:
 
     def pickup_offset(self):
         """Grasp offset at pickup, lidar - FK TCP, in the radial/tangential frame."""
-        meas = self.measure(self.block, 2.7)
+        meas = self.measure(self.block, 2.7, ground=True)
         tcp = self.w.fk_tcp()[0][:2]
         self.ev["g_pick"] = g = radial(tcp) @ (meas[:2] - tcp)
         return g
