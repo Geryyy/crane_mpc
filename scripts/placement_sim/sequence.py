@@ -81,17 +81,19 @@ class Sequence:
         A reading of the block in the jaws carries the placement's in-hand bias and gets the FK
         prior; `ground`: the sim's stand-in for a reading of the block on the ground (pickup),
         no bias, always absolute. `--measure relative`: the block and the target's reference
-        block from one scan, reference at its refined pose; a scan that misses the reference,
-        or no reference (course start, plan targets), reads absolute (n_abs).
+        block from one scan, reference at its refined pose, which is also its prior (blockpose
+        request prior); a scan that misses the reference, or no reference (course start, plan
+        targets), reads absolute (n_abs).
         """
         w, out = self.w, []
         ref = None if ground or self.o.measure == "absolute" else self.ref
         for _ in range(max(1, int(round(window / 0.1)))):
             self.run(0.1)
             cs = w.crane_state()
+            cs["priors"] = {} if ref is None else {ref[0]: ref[1]}
             if block == w.carried:
                 p, R = w.fk_tcp()
-                cs["priors"] = {block: np.r_[p + GRIP_Z * R[:, 2], np.arctan2(R[1, 0], R[0, 0])]}
+                cs["priors"][block] = np.r_[p + GRIP_Z * R[:, 2], np.arctan2(R[1, 0], R[0, 0])]
             m = d = None
             if ref is not None:
                 d = w.perception.measure_relative(w, block, ref[0], cs, self.o.mount)
