@@ -31,7 +31,10 @@ Segments: `records/analysis_2026-11-18/replay/extract_replay.py` (bag host) -> `
   place segments (pre-stroke descents creep too); with the boom not lowering the sim slew runs
   ahead instead (-0.3 mrad/s, not modelled). Replay at the mean (sd 0): stroke slew deficit,
   median over 11 places, -2.5 -> +0.5 mrad; train |error at load-off| 4.3 -> 1.5 mrad, the 3
-  held-out places 3.8 -> 8.8 (one outlier each way, n too small to tell).
+  held-out places 3.8 -> 8.8 (one outlier each way, n too small to tell). Held out: run1 c0_b2,
+  run3 c0_b1, run5 c0_b0; run2 c1_b0 has no load-off. As-run since v3: all 12, N(0.30, 0.47);
+  since v5b refit with hysteresis 8 on, N(0.24, 0.51) (train 8: N(0.19, 0.25)). Hysteresis does not
+  explain the creep: it acts at the end of slew moves, outside the creep's samples.
 - `passive.py` — tip/tilt Coulomb friction 45 / 25 N m, payload com 0.95 m below K8, start at the
   model hang plus the recorded swing.
 
@@ -43,7 +46,69 @@ Not matched yet: telescope at low speed (34 mm held out), rotator over transfers
 swings creep in the sim (3.6 vs 0.3 mrad). Tip encoder reads +26.7 mrad off the model hang, constant
 over poses (zero offset or pin play, not separable from joint data).
 
-## Calibration gate (step 7), v5 2026-12-17: not passed, 14 of 15 rows (c_short cross)
+## Calibration gate (step 7), v5b 2026-12-17: not passed, 14 of 15 rows (c_short cross)
+
+    ./gate.py ~/cbs_replay_1118/gate/g5b/h8_o1_r05_t25_g15_k24_51/wall*.csv  # runs: r363/cal5b.sh CFG
+
+As-run config (`study.py` WORLD + CHAIN + EMPIRICAL): v5 with the slew creep refit under
+hysteresis 8, N(0.24, 0.51) mrad/s, and one random stream per source. 3 plans x 10 seeds, code
+ce471da. Cell dirs `hH_oO_rRR_tTT_gGG_kMM_SS` (creep mean, sd x0.01 mrad/s). `cal5b.sh` refuses a
+dirty, unsynced or empty `REV` and a cell whose flags or `REV` changed. The draws differ from v5,
+so v5b is the reference.
+
+| term | sim along | v5 along | field along | sim cross | v5 cross | field cross |
+|---|---|---|---|---|---|---|
+| b | 13.1 [11.4, 14.7] | 13.1 | 13.5 [9.3, 24.7] | 12.3 [10.3, 14.2] | 14.0 | 11.9 [8.2, 21.8] |
+| c_short | 26.1 [21.6, 30.0] | 25.9 | 14.4 [9.9, 26.2] | **27.5 [16.6, 37.4]** | 25.6 | 12.2 [8.4, 22.3] |
+| c_hang | 13.3 [10.9, 15.7] | 13.2 | 8.1 [5.6, 14.8] | 7.4 [6.0, 8.7] | 6.6 | 6.6 [4.6, 12.1] |
+| c_cmd | 15.3 [13.2, 17.2] | 13.8 | 9.1 [6.3, 16.6] | 7.9 [5.8, 9.8] | 7.5 | 4.9 [3.3, 8.9] |
+| d | 24.4 [20.0, 28.5] | 24.0 | 17.1 [11.5, 32.7] | 27.6 [22.5, 32.2] | 28.1 | 26.2 [17.7, 50.2] |
+| e | 23.0 [18.9, 26.9] | 23.1 | 18.6 [12.5, 35.6] | 20.7 [17.6, 24.3] | 20.8 | 27.0 [18.2, 51.7] |
+| f | 30.5 [26.5, 34.2] | 27.1 | 34.9 [23.6, 66.9] | 28.8 [22.2, 35.1] | 27.0 | 20.5 [13.8, 39.2] |
+| neighbour pitch, m | 0.925 [0.919, 0.930] | 0.916 | 0.930 (0.924-0.942, n 3) | | | |
+
+c_short along is 0.1 mm inside its bound, c_cmd cross 1.0 mm. True pitch 0.917. Failures 8 of 88
+placements (7 stroke early, 1 in-air final miss), 22 of 30 walls complete. Grasp offsets, sd mm:
+first pass radial 14.7, tangential 29.6; first - lift tangential 21.1 (field 37.3 [25.7, 68.1]).
+
+c_short cross comes from the store plan alone (c0_b0 54.9, c1_b0 50.5 mm RMS, the other plan slots
+19 or less). It splits by seed: a slew error of -5 mrad or less at the end of entry b goes with
+45-101 mm, +1 mrad or more with 19 mm or less. The deployed Psi steps small negative u to sp -6.86;
+on the falling branch the valve stays open while |sp| + 8 = 14.9 exceeds the -q1 edge 12.9, so the
+slew keeps moving until u changes sign. The hold needs a hysteresis above 12.93 - 6.86 = 6.1 sp.
+The measured 4-13 sp (median 8.2) straddles it, which is why 4 sp passes. The reset on sign change
+is not measured. The campaign ramps cross zero at 5 sp/s without Psi, where the carried reach (8 at
+most) is below both edges, so the next side opens at its rising edge (-13 and -14.5 sp) with or
+without the reset. Without the reset a flip from -6.86 to +13.65 would reopen the valve at once
+(14.9 > 14.48), so the reset does not cause the overshoot.
+
+Changelog v5 -> v5b. Random streams: run_wall, perception and the creep each seeded a generator
+with `--seed`, so the first grasp yaw, the perception draws and the creep shared standard-normal
+draws, and `--in-hand-bias 0` shifted the later yaw draws. Now `actuation.stream(seed, source)` gives
+one generator per source (perception, shift, yaw, tilt, bias, creep). v2-v5 numbers carry the shared
+draws. The v5 cell rerun under the new streams (old creep) gives c_short along 26.3 and c_hang
+along 14.9, both 0.1 mm out, and c_short cross 28.1: the draws move rows by more than these margins.
+Creep refit as before (recorded - sim slew velocity while the boom is commanded down and |u_sw| < 2
+mrad/s), hysteresis 8 on: all 12 N(0.30, 0.47) -> N(0.24, 0.51), train 8 N(0.21, 0.21) -> N(0.19,
+0.25). Replay of the 12 place segments, slew error sim - crane in mrad, median (train 8, held out 3):
+
+| hysteresis, creep | entry b | abs entry b | load-off | load-off held out | over the stroke |
+|---|---|---|---|---|---|
+| off, off | -0.2 | 2.5 | -4.0 | +1.5 | -2.6 |
+| off, 0.30 (v4, v5 creep) | +1.2 | 3.7 | +1.1 | +9.4 | +1.6 |
+| 8, off | +0.4 | 0.8 | -1.2 | +1.5 | -2.3 |
+| 8, 0.24 (v5b) | +1.6 | 1.6 | +3.8 | +9.8 | +1.0 |
+
+Hysteresis takes the slew stop at entry b from 2.5 to 0.8 mrad; the creep restores the stroke. Other
+changes: the occluder ray-casts scans with every cloud source off (study B noise0, off), which
+skipped it before; a transfer segment without the rail joint stops run_wall; `sync_remote.sh` writes
+`REV` after the transfer; `study.py` refuses a dirty, unsynced or empty `REV` and results without
+`flags.txt` or `REV`. Jaw occlusion needs `mj_multiRay` with the `normal` argument: tested on MuJoCo
+3.9.0 and 3.15.0 (cds-ebc, dev container); 3.3.7 raises TypeError. The pickup reading keeps the
+jaws: the tree captures the pickup grasp offset after the jaws close (`subtree_pick_block.xml`), and
+a reading moves by 2 mm at most with occlusion (v5, paired).
+
+### v5 2026-12-17: not passed, 14 of 15 rows (c_short cross)
 
     ./gate.py ~/cbs_replay_1118/gate/g5/h8_o1_r05_t25_g15/wall*.csv  # runs: r363/cal5.sh CFG
 
@@ -236,7 +301,7 @@ lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 
     ./study.py A; ./study.py B; ./study.py C --best-act X; ./study.py D --best-act X --best-perc Y
     ~/cbs_replay_1118/studies/run_all.sh     # all four, best of A/B picked by true wall success
 
-v5 (`studies_v5`, not run yet): base = gate v5, `study.py` writes `REV` next to `flags.txt`.
+v5 (`studies_v5`, not run yet): base = gate v5b, `study.py` writes `REV` next to `flags.txt`.
 Base = gate v4 (results `~/cbs_replay_1118/studies_v4`; v3 `studies_v3`, v2 `studies/`); A/B/C
 deployed cells reuse gate g4/r05_t25_s00. B/off and D/ideal also drop the in-hand bias (a reading
 error). Best of A/B, v4: cmp0 / tip_ideal (cmp0 and step_db0_cmp0 tie on walls 47 %, cmp0 by true

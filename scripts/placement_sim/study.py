@@ -7,7 +7,7 @@ Improvement studies on the placement sim (issue 363 step 8): 3 field wall plans 
     ./study.py C --best-act step_db0 --best-perc tip_ideal    # 'best of A/B' named explicitly
     ./study.py --list
 
-Base = gate v5 (gate/g5/cal5.sh CFG): the deployed cell of A, B and C is that run. A cell adds
+Base = gate v5b (r363/cal5b.sh CFG): the deployed cell of A, B and C is that run. A cell adds
 or replaces flags. Results: <root>/<study>/<cell>/<plan>_s<seed>.{csv,log}; a csv present = done
 (resumable), flags.txt and REV (sync_remote.sh) pin the cell's config and code, a mismatch stops
 the run.
@@ -28,7 +28,7 @@ WORLD = ["--perception", "perception", "--elastic", "elastic", "--grasp-yaw-mean
          "--in-hand-bias", "1", "--jaw-occlusion"]
 EMPIRICAL = ["--act-map", "--act-delay", "--act-stick"]  # boom, arm, telescope, rotator
 CHAIN = ["--act-chain", "--chain-axes", "sw", "--chain-band", "--chain-hyst", "--chain-creep",
-         "--act-params", '{"chain_creep": {"sw": [0.0003, 0.00047]}}']  # slew; creep all 12
+         "--act-params", '{"chain_creep": {"sw": [0.00024, 0.00051]}}']  # creep: all 12, hyst on
 CLOUD = ("noise", "sampling", "distortion", "merge")  # point-cloud sources, 'noise' below
 OFF = CLOUD + ("angle_scale", "mount", "encoder_scale", "direction", "fk_chain")
 
