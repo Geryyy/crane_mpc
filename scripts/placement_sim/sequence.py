@@ -78,15 +78,28 @@ class Sequence:
     def measure(self, block, window, ground=False):
         """Mean of the perception over `window` s at 10 Hz, JTC holding; no detection fails.
 
-        A reading of the block in the jaws carries the placement's in-hand bias; `ground`: the
-        sim's stand-in for a reading of the block on the ground (pickup), none.
+        A reading of the block in the jaws carries the placement's in-hand bias and gets the FK
+        prior; `ground`: the sim's stand-in for a reading of the block on the ground (pickup),
+        no bias, always absolute. `--measure relative`: the block and the target's reference
+        block from one scan, reference at its refined pose; a scan that misses the reference,
+        or no reference (course start, plan targets), reads absolute (n_abs).
         """
         w, out = self.w, []
+        ref = None if ground or self.o.measure == "absolute" else self.ref
         for _ in range(max(1, int(round(window / 0.1)))):
             self.run(0.1)
-            m = w.perception.measure_block(
-                w, block, w.crane_state(), self.o.mount, self.o.measure
-            )
+            cs = w.crane_state()
+            if block == w.carried:
+                p, R = w.fk_tcp()
+                cs["priors"] = {block: np.r_[p + GRIP_Z * R[:, 2], np.arctan2(R[1, 0], R[0, 0])]}
+            m = d = None
+            if ref is not None:
+                d = w.perception.measure_relative(w, block, ref[0], cs, self.o.mount)
+                m = None if d is None else ref[1] + d
+            if m is None:
+                m = w.perception.measure_block(w, block, cs, self.o.mount)
+            if self.o.measure == "relative" and not ground and m is not None:
+                self.ev["n_abs" if d is None else "n_rel"] += 1
             if m is not None:
                 out.append(m)
         if not out:
@@ -121,9 +134,13 @@ class Sequence:
 
     # --- the place subtree ---------------------------------------------------
 
-    def place(self, block, T, yaw, A):
-        """Place `block` at T (K0 xyz) with block yaw `yaw` via approach A (xy). Returns events."""
+    def place(self, block, T, yaw, A, ref=None):
+        """Place `block` at T (K0 xyz) with block yaw `yaw` via approach A (xy). Returns events.
+
+        ref: (block id, refined K0 pose) the target was set relative to, or None.
+        """
         self.T, self.A = np.asarray(T, float), np.asarray(A, float)[:2]
+        self.ref = None if ref is None else (ref[0], np.asarray(ref[1], float))
         R = self.w.fk_tcp()[1]
         now = np.arctan2(R[1, 1], R[0, 1])  # phi_tool: jaw (TCP y) heading
         self.tool_yaw = now + wrap(yaw + np.pi / 2 - now, np.pi)  # OptimizeTargetAngle
@@ -142,6 +159,8 @@ class Sequence:
             "n_pass": 0,
             "n_refly": 0,
             "n_entries": 0,
+            "n_rel": 0,
+            "n_abs": 0,
             "settle_timeouts": 0,
             "status": "ok",
             "t0": self.w.t,
@@ -324,7 +343,8 @@ def budget(ev, log, T, yaw_t, A, u):
     t = L[:, LOG["t"]]
     v = np.array([-u[1], u[0]])
     out = {
-        k: ev[k] for k in ("n_pass", "n_refly", "n_entries", "early", "settle_timeouts")
+        k: ev[k]
+        for k in ("n_pass", "n_refly", "n_entries", "n_rel", "n_abs", "early", "settle_timeouts")
     }
     out["early_contacts"] = out.pop("early")
     for k in ("g_pick", "g_lift"):

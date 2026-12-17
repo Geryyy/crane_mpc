@@ -6,14 +6,13 @@ Poses are (x, y, z, yaw) in K0_mounting_base, block centre, yaw of the block's l
 down, `world.block_pose(id)` the true pose, `world.t` sim time. `crane_state`: dict t, q (true
 canonical eight), q_believed (as the encoders report it), dq, tcp / tcp_R (rigid FK of
 q_believed), payload_kg, slew_direction (+1/-1 last slew move, 0 none yet).
-`mount`: "column" (as built) or "tip". `mode`: "absolute" (through FK and mount calibration, as
-the 11-18 tree) or "relative" (only what does not cancel within one scan). None = no detection.
+`mount`: "column" (as built) or "tip". None = no detection.
 """
 
 import numpy as np
 
 
-def measure_block(world, block_id, crane_state, mount, mode):
+def measure_block(world, block_id, crane_state, mount):
     return np.asarray(world.block_pose(block_id), float)
 
 

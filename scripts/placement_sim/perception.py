@@ -1,7 +1,7 @@
 """
 Lidar perception error model for the placement sim (issue 363 step 3).
 
-    measure_block(world, block_id, crane_state, mount, mode) -> (x, y, z, yaw) or None
+    measure_block(world, block_id, crane_state, mount) -> (x, y, z, yaw) or None
     measure_relative(world, grasped_id, target_id, crane_state, mount) -> (dx, dy, dz, dyaw) or None
 
 One Seyond scan is ray-cast from the TRUE sensor pose with the recorded Robin W pattern, fitted
@@ -15,7 +15,8 @@ world: `world.blocks[id]` (or `world[id]`) with `pose` (x, y, z, yaw of the box 
 riding on that block (the gripper on the block in the jaws) that stops rays.
 crane_state (attributes or keys): `q` (8 canonical; the rigid plant). Optional: `q_believed`
 (encoder read; absent: q), `slew_direction` (+1/-1 last slew, 0 settled; absent: random sign),
-`payload_kg` (absent: 0), `tip_pose_true` (4x4 K5 in world; absent: FK of q bent by fk_chain).
+`payload_kg` (absent: 0), `tip_pose_true` (4x4 K5 in world; absent: FK of q bent by fk_chain),
+`priors` ({id: believed FK pose (x, y, z, yaw)} of the block in the jaws; see _box_fit).
 encoder_scale and direction are added to q_believed's slew here, fk_chain bends the true chain
 (tip mount): turn them off if the caller already models them.
 Sources: Perception(scales={name: factor}); 0 turns one off, all off returns the truth.
@@ -305,14 +306,28 @@ def _top(points):
     return points[points[:, 2] > np.percentile(points[:, 2], 99) - TOP_BAND]
 
 
-def _box_fit(points, size, yaw_ref, free):
+def _edges(top, axis, length, free, z):
+    """Extent of the top along `axis`; for a top shorter than the box, whether `free(xy, z)`
+    saw free space just outside its low and high edge, else None."""
+    low, high = np.percentile(top[:, :2] @ axis, (1, 99))
+    if high - low >= length - EXTENT_TOL:
+        return low, high, None
+    across = np.mean(top[:, :2], 0) - (np.mean(top[:, :2], 0) @ axis) * axis
+    return low, high, [
+        free(across + (edge + sign * 0.05) * axis, z) for edge, sign in ((low, -1), (high, 1))
+    ]
+
+
+def _box_fit(points, size, yaw_ref, free, fk_prior=None):
     """
     Fit the known box to the returns of one block.
 
     Min-area rectangle on the top face, extents, then the known box refined from both
     axis assignments (near ties go to the prior yaw). A top shorter than the box is
     anchored on the edge whose outside `free(xy, z)` saw as free space; the other is cut
-    by an occluder or the field of view.
+    by an occluder or the field of view. Cut on both sides, the returns fix nothing along
+    that axis: with `fk_prior` (x, y, z, yaw, the FK pose of a block in the jaws; blockpose
+    pose_priors.fk) the box takes the prior there, moved just enough to hold the returns.
     """
     top = _top(points)
     if len(top) < MIN_TOP_POINTS:
@@ -325,18 +340,12 @@ def _box_fit(points, size, yaw_ref, free):
         nominal = (size[1], size[0]) if long_axis else (size[0], size[1])
         centre = np.zeros(2)
         for axis, length in zip(axes, nominal):
-            low, high = np.percentile(top[:, :2] @ axis, (1, 99))
+            low, high, outside = _edges(top, axis, length, free, z)
             mid = (low + high) / 2
-            if high - low < length - EXTENT_TOL:
-                across = np.mean(top[:, :2], 0) - (np.mean(top[:, :2], 0) @ axis) * axis
-                outside = [
-                    free(across + (edge + sign * 0.05) * axis, z)
-                    for edge, sign in ((low, -1), (high, 1))
-                ]
-                if outside[0] and not outside[1]:
-                    mid = low + length / 2
-                elif outside[1] and not outside[0]:
-                    mid = high - length / 2
+            if outside and outside[0] and not outside[1]:
+                mid = low + length / 2
+            elif outside and outside[1] and not outside[0]:
+                mid = high - length / 2
             centre += mid * axis
         seed = np.r_[
             centre, z - size[2] / 2, _unwrap(angle + long_axis * np.pi / 2, yaw_ref)
@@ -349,7 +358,14 @@ def _box_fit(points, size, yaw_ref, free):
             or (prior and fit.cost < best.cost / AXIS_COST_RATIO)
         ):
             best = fit
-    return np.r_[best.x[:3], _unwrap(best.x[3], yaw_ref)]
+    fit = np.r_[best.x[:3], _unwrap(best.x[3], yaw_ref)]
+    for k in (0, 1) if fk_prior is not None else ():
+        axis = np.array([np.cos(fit[3] + k * np.pi / 2), np.sin(fit[3] + k * np.pi / 2)])
+        low, high, outside = _edges(top, axis, size[k], free, z)
+        if outside is not None and not any(outside):
+            along = np.clip(fk_prior[:2] @ axis, high - size[k] / 2, low + size[k] / 2)
+            fit[:2] += (along - fit[:2] @ axis) * axis
+    return fit
 
 
 def _refine(points, seed, size):
@@ -477,8 +493,14 @@ class Perception:
         cloud = any(
             self._scale(s) for s in ("noise", "sampling", "distortion", "merge")
         ) or any(_occluder(world, b) is not None for b in blocks)
+        to_true = true_sensor @ np.linalg.inv(believed_sensor)  # the fit runs in the true frame
+        priors = {}
+        for bid, p in (_field(crane_state, "priors", None) or {}).items():
+            p = np.asarray(p, float)
+            priors[bid] = np.r_[_apply(to_true, p[None, :3])[0],
+                                p[3] + np.arctan2(to_true[1, 0], to_true[0, 0])]
         estimates = (
-            self._fit_scan(blocks, block_ids, true_sensor, world)
+            self._fit_scan(blocks, block_ids, true_sensor, world, priors)
             if cloud
             else self._exact(blocks, block_ids, true_sensor)
         )
@@ -549,7 +571,7 @@ class Perception:
         error = rng.normal(0.0, SAMPLING * np.linalg.norm(local_centre), 3)
         return self._scale("sampling") * np.r_[error, 0.0]
 
-    def _fit_scan(self, blocks, block_ids, true_sensor, world):
+    def _fit_scan(self, blocks, block_ids, true_sensor, world, priors):
         origin = true_sensor[:3, 3]
         dirs_world = pattern() @ true_sensor[:3, :3].T
         ids = list(blocks)
@@ -595,7 +617,9 @@ class Perception:
                 occluders,
             )
             fit = (
-                _box_fit(clouds[bid], size, pose[3], free) if len(clouds[bid]) else None
+                _box_fit(clouds[bid], size, pose[3], free, priors.get(bid))
+                if len(clouds[bid])
+                else None
             )
             if fit is not None and self._scale("merge"):
                 merged = [
@@ -611,25 +635,10 @@ class Perception:
             out[bid] = fit
         return out
 
-    def measure_block(self, world, block_id, crane_state, mount, mode="absolute"):
-        """
-        Estimated (x, y, z, yaw) of one block in world.
-
-        absolute: through the believed slew/FK and the mount calibration, as the BT reads it.
-        relative: only what does not cancel against a second block of the same scan (the point
-        cloud sources, angle scale); difference two of these, or use measure_relative.
-        """
-        if mode not in ("absolute", "relative"):
-            raise ValueError(f"mode {mode!r}, expected absolute or relative")
-        saved = dict(self.scales)
-        if mode == "relative":
-            self.scales.update(
-                mount=0.0, encoder_scale=0.0, direction=0.0, fk_chain=0.0
-            )
-        try:
-            estimate = self.scan(world, [block_id], crane_state, mount)[block_id]
-        finally:
-            self.scales = saved
+    def measure_block(self, world, block_id, crane_state, mount):
+        """Estimated (x, y, z, yaw) of one block in world, through the believed slew/FK and the
+        mount calibration, as the BT reads it."""
+        estimate = self.scan(world, [block_id], crane_state, mount)[block_id]
         if estimate is None:
             return None
         truth, _ = _block(world, block_id)
@@ -685,10 +694,8 @@ def configure(scales=None, seed=None) -> Perception:
     return _default
 
 
-def measure_block(world, block_id, crane_state, mount, mode="absolute"):
-    return (_default or configure()).measure_block(
-        world, block_id, crane_state, mount, mode
-    )
+def measure_block(world, block_id, crane_state, mount):
+    return (_default or configure()).measure_block(world, block_id, crane_state, mount)
 
 
 def measure_relative(world, grasped_id, target_id, crane_state, mount):

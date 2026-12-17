@@ -87,7 +87,7 @@ def arguments(argv):
         "--measure",
         choices=("absolute", "relative"),
         default="absolute",
-        help="perception mode; absolute as on 11-18",
+        help="absolute as on 11-18; relative: one scan with the target's reference block",
     )
     parser.add_argument(
         "--perception-scale",
@@ -237,6 +237,7 @@ def main(argv=None) -> int:
     moves = Moves(options)
     seq = Sequence(world, moves, options)
     started, rows, placed, previous = time.perf_counter(), [], {}, None
+    slots, refined = [it["id"] for it in items], {}  # refined: K0 refine pose per slot
     for item, block in zip(items, blocks):
         slot = item["id"]
         if options.plan_targets or options.absolute_placement:
@@ -262,7 +263,8 @@ def main(argv=None) -> int:
             rng["tilt"].normal(0.0, options.grasp_tilt_sd),
         )
         first = len(world.log)
-        ev = seq.place(block, T, yaw, A)
+        ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
+        ev = seq.place(block, T, yaw, A, ref and (blocks[slots.index(ref)], refined[ref]))
         row = {
             "plan": options.plan,
             "seed": options.seed,
@@ -277,7 +279,7 @@ def main(argv=None) -> int:
         }
         row.update(budget(ev, world.log[first:], T, yaw, A, u))
         if "refine" in ev:
-            R = ev["refine"]
+            R = refined[slot] = ev["refine"]
             placed[slot] = (item, (*W.to_world(R[:3]), W.wrap(R[3] - np.pi)))
             row["truth"] = ev["truth"]
             if slot == "c0_b1" and "c0_b0" in placed:

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import numpy as np
 import perception as P
 import pytest
@@ -102,6 +104,53 @@ def test_occluder_hides_its_block_from_the_scan():
     hidden = {"b": {"pose": pose, "size": SIZE, "occluder": shell}}
     assert lidar.measure_block(seen, "b", state(Q, 0), "column") is not None
     assert lidar.measure_block(hidden, "b", state(Q, 0), "column") is None
+
+
+def test_tip_reads_a_block_under_the_gripper_frame_no_worse_than_fk():
+    pytest.importorskip("mujoco")
+    # the PZS100 frame from the tip: a patch of the top between two block edges, nothing past
+    # any edge (11-18 rot90 c0_b1); a plate with a window just above the top stands in for it
+    lo, hi, z = (-0.45, 0.0), (0.15, 0.3), (0.32, 0.34)
+    window = P.Occluder([
+        box_mesh((-1, -1, z[0]), (lo[0], 1, z[1])), box_mesh((hi[0], -1, z[0]), (1, 1, z[1])),
+        box_mesh((lo[0], -1, z[0]), (hi[0], lo[1], z[1])),
+        box_mesh((lo[0], hi[1], z[0]), (hi[0], 1, z[1]))])
+    k5 = P._fk(Q, "TIP")[:3, 3]
+    for yaw in (0.3, 2.4):
+        pose = np.r_[k5[:2], k5[2] - 2.0, yaw]  # in the jaws, 2 m under K5
+        fk = pose + (0.05, -0.03, 0.0, 0.02)
+        world = {"b": {"pose": pose, "size": SIZE, "occluder": window}}
+        reading = P.Perception(dict(OFF, noise=1.0), seed=0).measure_block(
+            world, "b", dict(state(), priors={"b": fk}), "tip")
+        assert np.linalg.norm(reading[:2] - pose[:2]) < 0.065  # FK 58 mm off; patch centre 210
+
+
+class Still:
+    """A crane holding still: the world Sequence.measure reads through."""
+
+    t, carried = 0.0, None
+
+    def __init__(self, lidar):
+        self.blocks, self.perception = WORLD, lidar
+
+    def tick(self):
+        self.t += 0.01
+
+    def crane_state(self):
+        return state()
+
+
+def test_relative_mode_reads_the_block_against_its_reference_in_one_scan():
+    sequence = pytest.importorskip("sequence")  # world: mujoco
+    error = {}
+    for measure in ("absolute", "relative"):
+        options = SimpleNamespace(slow_down=1.0, measure=measure, mount="tip")
+        seq = sequence.Sequence(Still(P.Perception(FRAME, seed=1)), None, options)
+        seq.ref, seq.ev = ("target", np.array(WORLD["target"]["pose"])), {"n_rel": 0, "n_abs": 0}
+        reading = seq.measure("grasped", 0.1)
+        error[measure] = np.linalg.norm(reading[:2] - WORLD["grasped"]["pose"][:2])
+    assert seq.ev == {"n_rel": 1, "n_abs": 0}
+    assert error["absolute"] > 0.02 and error["relative"] < 0.25 * error["absolute"]
 
 
 def test_random_sources_draw_independently():
