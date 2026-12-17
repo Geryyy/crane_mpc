@@ -24,10 +24,11 @@ H is the measured static valve curve (`records/analysis_2026-11-18/replay/hydrau
 curve.csv`, 11-16 + 11-18 pooled, campaign above, isotonic), x S. C3 runs without Psi gain and
 dead time. Study knobs in hydraulic terms: `--chain-psi` table, `--chain-psi-step` (step at
 u = 0+ set to S x the edge of the valve simulated, i.e. x the deadband scale), `--chain-deadband`
-(H edges x S, continuous: db 0 opens from v = 0), H gains via `--act-params`
-`chain_gain`. Dynamic elements (`records/analysis_2026-11-18/friction/`), off unless given,
-value = scale:
-`--chain-hyst`: spool edge hysteresis; with |sp| falling H reads up to `chain_hyst` further open.
+(H edges x S, continuous: db 0 opens from v = 0), both `S` or per direction `S+,S-`; H gains
+via `--act-params` `chain_gain`. Dynamic elements (`records/analysis_2026-11-18/friction/`), off
+unless given, value = scale:
+`--chain-hyst`: spool edge hysteresis; with |sp| falling H reads up to `chain_hyst` further open,
+reset when sp changes sign.
 `--chain-floor`: flow at the spool edge the static bins miss (stuck column there reads v = 0):
 H >= v from sp up; boom lowering delivers ~3.5 mrad/s at any opening.
 `--chain-band`: Coulomb band x oil compliance = lost motion. The H flow first compresses oil
@@ -38,6 +39,7 @@ scales the compliance. `--chain-backlash`: rotator gear play, total travel.
 drawn once per actuator build (= per placement in run_wall) from N(mean, sd), x S; cause unknown.
 """
 
+import argparse
 import copy
 import json
 
@@ -111,7 +113,7 @@ CHAIN = {
     "chain_gain": {**{a: (1.0, 1.0) for a in AXES}, "ka": (1.05, 1.05)},  # (+, -) x H
     "chain_dead_time_s": {"sw": 0.10, "ha": 0.05, "ka": 0.0, "sa": 0.12, "ro": 0.09},  # on sp
     "chain_lag_s": {"sw": 0.10, "ha": 0.15, "ka": 0.10, "sa": 0.06, "ro": 0.15},  # after H
-    "chain_hyst": {"sw": 4.0},  # sp x1e3, falling vs rising
+    "chain_hyst": {"sw": 8.0},  # sp x1e3, falling vs rising; friction/ramp_edge median, 4-13
     # (+, -) (sp, v) x1e3; slew - (6.5, 1.5), the -theta1 build-up flow, drifts the replay
     "chain_floor": {"ha": (None, (0.0, 3.5))},
     "chain_band": {"sw": (1654.0, 1183.0), "sa": (10330.0, 10330.0)},  # N m (N) to move +, -
@@ -141,16 +143,24 @@ def add_arguments(parser) -> None:
     group.add_argument("--chain-axes", default=None, metavar="AX,AX",
                        help="axes the chain drives, the rest the --act-* layer; default all")
     group.add_argument("--chain-psi", choices=("1118", "1116"), default="1118")
-    group.add_argument("--chain-psi-step", type=float, default=None, metavar="SCALE",
-                       help="Psi step at u = 0+ = SCALE x the scaled H edge; default deployed")
-    group.add_argument("--chain-deadband", type=float, default=1.0, metavar="SCALE",
-                       help="H deadband edges x SCALE")
+    group.add_argument("--chain-psi-step", type=_sides, default=None, metavar="S[,S-]",
+                       help="Psi step at u = 0+ = S x the scaled H edge; default deployed")
+    group.add_argument("--chain-deadband", type=_sides, default=(1.0, 1.0), metavar="S[,S-]",
+                       help="H deadband edges x S, per direction +,-")
     group.add_argument("--chain-compliance", type=float, default=1.0, metavar="SCALE")
     for name, what in (("hyst", "spool edge hysteresis"), ("floor", "edge flow"),
                        ("band", "Coulomb band"), ("backlash", "rotator play"),
                        ("creep", "slew creep while the boom lowers")):
         group.add_argument(f"--chain-{name}", type=float, nargs="?", const=1.0, default=None,
                            metavar="SCALE", help=what)
+
+
+def _sides(text):
+    """'S' or 'S+,S-' -> (S+, S-)."""
+    s = [float(x) for x in str(text).split(",")]
+    if len(s) not in (1, 2):
+        raise argparse.ArgumentTypeError(f"{text!r}: S or S+,S-")
+    return (s[0], s[-1])
 
 
 def parameters(options) -> dict:
@@ -320,9 +330,10 @@ class Chain:
         self.edge = np.array([[np.interp(EDGE_V, v, x) for x, v in sides] for sides in self.h])
         self.step0 = np.array([[abs(psi.psi(a, sg * 1e-9, table=self.table)) for sg in (1, -1)]
                                for a in AXES])
-        self.psi_step = options.chain_psi_step
-        self.db = options.chain_deadband
-        if not 0.0 <= self.db < 2.0:
+        pair = lambda x: np.broadcast_to(np.asarray(x, float), 2)  # noqa: E731  S or (S+, S-)
+        self.psi_step = None if options.chain_psi_step is None else pair(options.chain_psi_step)
+        self.db = pair(options.chain_deadband)
+        if not ((0.0 <= self.db) & (self.db < 2.0)).all():
             raise SystemExit("--chain-deadband: 0 <= scale < 2")
         self.hyst = np.array([0.0 if on["hyst"] is None else 1e-3 * on["hyst"]
                               * p["chain_hyst"].get(a, 0.0) for a in AXES])
@@ -364,6 +375,7 @@ class Chain:
         self.history = np.tile(sp0, (int(self.n_delay.max()) + 1, 1))  # moving start = steady
         self.head = 0
         self.reach = np.abs(sp0)  # |sp| H is read at, hysteresis state
+        self.side = np.sign(sp0)
         self.v = v0.copy()
         moving = np.where(np.abs(v0) > MOVING_V, np.sign(v0), 0.0)
         self.taken = np.where(moving > 0, self.lost[:, 0],
@@ -382,7 +394,7 @@ class Chain:
         if self.psi_step is not None:
             side = (u < 0).astype(int)
             idx = np.arange(len(AXES))
-            shift = self.psi_step * self.db * self.edge[idx, side] - self.step0[idx, side]
+            shift = (self.psi_step * self.db)[side] * self.edge[idx, side] - self.step0[idx, side]
             out = np.where(u != 0.0, out + np.sign(u) * shift, 0.0)
         self._last = (u.copy(), out)
         return out
@@ -390,18 +402,18 @@ class Chain:
     def H(self, i, sp, reach) -> float:
         """H at |sp| = reach, edge s (H = EDGE_V) moved to db x s: [0, s] squeezed into [0, db s],
         the curve above shifted down by (1 - db) s, v less (1 - db) EDGE_V fading out by 2 s so
-        H stays continuous and db 0 opens from v = 0."""
+        H stays continuous and db 0 opens from v = 0. db > 1: [0, s] stretched, v as is."""
         if sp == 0.0:
             return 0.0
         j = int(sp < 0)
         x, y = self.h[i][j]
-        e, s = reach, self.edge[i, j]
+        e, s, db = reach, self.edge[i, j], self.db[j]
         lower = 0.0
-        if self.db != 1.0 and s > 0.0:
-            k = self.db * s
+        if db != 1.0 and s > 0.0:
+            k = db * s
             if e < k:
-                return float(np.copysign(self.db * np.interp(e / self.db, x, y), sp))
-            lower = (1.0 - self.db) * EDGE_V * max(0.0, (2.0 * s - e) / (2.0 * s - k))
+                return float(np.copysign(min(db, 1.0) * np.interp(e / db, x, y), sp))
+            lower = max(0.0, 1.0 - db) * EDGE_V * max(0.0, (2.0 * s - e) / (2.0 * s - k))
             e += s - k
         v = np.interp(e, x, y) if e <= x[-1] else y[-1] * e / x[-1]
         return float(np.copysign(v - lower, sp))
@@ -419,11 +431,12 @@ class Chain:
         u = np.asarray(u, float).reshape(len(AXES))
         sp = self.delay(self.sp(u))
         target = np.empty(len(AXES))
+        self.reach[np.sign(sp) != self.side] = 0.0  # through closed: rising again
+        self.side = np.sign(sp)
         for i in range(len(AXES)):
             mag = abs(sp[i])
             self.reach[i] = min(max(self.reach[i], mag), mag + self.hyst[i])
             target[i] = self.H(i, sp[i], self.reach[i])
-        self.reach[sp == 0.0] = 0.0
         self.v += self.alpha * (target - self.v)
         out = self.v.copy()
         for i in np.flatnonzero(self.lost.any(axis=1)):

@@ -73,3 +73,32 @@ def test_touching_tops_read_the_pitch_short():
 def test_unknown_source_is_refused():
     with pytest.raises(ValueError):
         P.Perception({"noize": 1.0})
+
+
+def box_mesh(lo, hi):
+    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1])
+                        for z in (lo[2], hi[2])])
+    faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1),
+             (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+    return corners, np.array(faces)
+
+
+def test_occluder_rides_on_the_block_yaw():
+    pose = np.array([4.5, 1.0, -0.65, 1.2])
+    plate = P.Occluder([box_mesh((0.0, -0.35, 0.31), (0.5, 0.35, 0.33))])  # over block +x half
+    origin = pose[:3] + (0.0, 0.0, 3.0)
+    c, s = np.cos(pose[3]), np.sin(pose[3])
+    tops = [pose[:3] + (c * x, s * x, 0.3) for x in (0.25, -0.25)]
+    dirs = np.array([(t - origin) / np.linalg.norm(t - origin) for t in tops])
+    under, beside = plate.ranges(origin, dirs, pose)
+    assert under < 2.7 and beside == np.inf
+
+
+def test_occluder_hides_its_block_from_the_scan():
+    lidar = P.Perception(dict(OFF, merge=1.0), seed=0)
+    pose = (4.5, 0.0, -0.65, np.pi / 2)
+    shell = P.Occluder([box_mesh((-0.5, -0.35, -0.35), (0.5, 0.35, 0.35))])
+    seen = {"b": {"pose": pose, "size": SIZE}}
+    hidden = {"b": {"pose": pose, "size": SIZE, "occluder": shell}}
+    assert lidar.measure_block(seen, "b", state(Q, 0), "column") is not None
+    assert lidar.measure_block(hidden, "b", state(Q, 0), "column") is None

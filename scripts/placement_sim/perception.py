@@ -11,7 +11,8 @@ unapplied angle scale and, for the tip, the boom chain FK. Values: wiki
 labday_2026-11-18_error_sources.md 4, 6 and lidar_calibration.md.
 
 world: `world.blocks[id]` (or `world[id]`) with `pose` (x, y, z, yaw of the box centre) and
-`size` (lx, ly, lz), attributes or keys, in K0_mounting_base.
+`size` (lx, ly, lz), attributes or keys, in K0_mounting_base; optional `occluder`, an `Occluder`
+riding on that block (the gripper on the block in the jaws) that stops rays.
 crane_state (attributes or keys): `q` (8 canonical; the rigid plant). Optional: `q_believed`
 (encoder read; absent: q), `slew_direction` (+1/-1 last slew, 0 settled; absent: random sign),
 `payload_kg` (absent: 0), `tip_pose_true` (4x4 K5 in world; absent: FK of q bent by fk_chain).
@@ -211,6 +212,11 @@ def _block(world, block_id):
     )
 
 
+def _occluder(world, block_id):
+    blocks = world.blocks if hasattr(world, "blocks") else world
+    return _field(blocks[block_id], "occluder", None)
+
+
 def _corners(pose, size):
     signs = np.array(
         [[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float
@@ -243,6 +249,40 @@ def _raycast(origin, dirs, boxes):
         hit = (far >= near) & (near > 0) & (near < best)
         best[hit], index[hit] = near[hit], i
     return best, index
+
+
+class Occluder:
+    """Meshes fixed to a block that stop rays: [(vertices, faces)] in the block frame (centre,
+    x along its yaw, z up). Their own returns are dropped, as blockpose's self-filter does."""
+
+    def __init__(self, parts):
+        import mujoco
+
+        spec = mujoco.MjSpec()
+        for k, (vert, face) in enumerate(parts):
+            spec.add_mesh(name=f"m{k}", uservert=np.ravel(vert).tolist(),
+                          userface=np.ravel(face).tolist())
+            spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"m{k}")
+        self.mj, self.model = mujoco, spec.compile()
+        self.data = mujoco.MjData(self.model)
+        mujoco.mj_kinematics(self.model, self.data)
+
+    def ranges(self, origin, dirs, pose):
+        """Range to the first hit per ray, inf where none; the block at `pose`."""
+        to_box = _rz(-pose[3])[:3, :3]
+        local = np.ascontiguousarray(np.reshape(dirs, (-1, 3)) @ to_box.T, float)
+        geom, dist = np.zeros(len(local), np.int32), np.zeros(len(local))
+        self.mj.mj_multiRay(self.model, self.data, to_box @ (origin - pose[:3]),
+                            local.ravel(), None, 1, -1, geom, dist, None, len(local), 1e3)
+        return np.where(geom >= 0, dist, np.inf)
+
+
+def _occluded(origin, dirs, occluders):
+    """Nearest occluder range per ray; occluders = [(Occluder, block pose)]."""
+    out = np.full(len(dirs), np.inf)
+    for occluder, pose in occluders:
+        out = np.minimum(out, occluder.ranges(origin, dirs, pose))
+    return out
 
 
 def _min_area_yaw(xy):
@@ -437,7 +477,7 @@ class Perception:
             self._scale(s) for s in ("noise", "sampling", "distortion", "merge")
         )
         estimates = (
-            self._fit_scan(blocks, block_ids, true_sensor)
+            self._fit_scan(blocks, block_ids, true_sensor, world)
             if cloud
             else self._exact(blocks, block_ids, true_sensor)
         )
@@ -466,17 +506,18 @@ class Perception:
         return out
 
     @staticmethod
-    def _free(origin, sensor, point, others):
-        """Return whether the sensor sees `point` (in its pattern, no other box in front)."""
+    def _free(origin, sensor, point, others, occluders=()):
+        """Return whether the sensor sees `point` (in its pattern, no other box or occluder in
+        front)."""
         towards = point - origin
         distance = np.linalg.norm(towards)
         local = sensor[:3, :3].T @ (towards / distance)
         if np.max(pattern() @ local) < np.cos(SAMPLING_CELL):
             return False
-        return (
-            not others
-            or _raycast(origin, towards[None] / distance, others)[0][0] > distance
-        )
+        ray = towards[None] / distance
+        if occluders and _occluded(origin, ray, occluders)[0] < distance:
+            return False
+        return not others or _raycast(origin, ray, others)[0][0] > distance
 
     def _distort(self, keep):
         """Beam directions the sensor fires for the pattern rays `keep` (sensor frame)."""
@@ -507,7 +548,7 @@ class Perception:
         error = rng.normal(0.0, SAMPLING * np.linalg.norm(local_centre), 3)
         return self._scale("sampling") * np.r_[error, 0.0]
 
-    def _fit_scan(self, blocks, block_ids, true_sensor):
+    def _fit_scan(self, blocks, block_ids, true_sensor, world):
         origin = true_sensor[:3, 3]
         dirs_world = pattern() @ true_sensor[:3, :3].T
         ids = list(blocks)
@@ -534,6 +575,10 @@ class Perception:
         noise = self._scale("noise")
         fired = fired + self.rng.normal(0.0, noise * ANGLE_NOISE, fired.shape)
         ranges, hit = _raycast(origin, fired, [blocks[b] for b in ids])
+        occluders = [(o, blocks[b][0]) for b in ids if (o := _occluder(world, b)) is not None]
+        if occluders:
+            seen = np.flatnonzero(hit >= 0)
+            hit[seen[_occluded(origin, fired[seen], occluders) < ranges[seen]]] = -1
         points = (
             origin
             + dirs
@@ -545,7 +590,8 @@ class Perception:
         for bid in block_ids:
             pose, size = blocks[bid]
             free = lambda xy, z, bid=bid: self._free(  # noqa: E731
-                origin, true_sensor, np.r_[xy, z], [blocks[b] for b in ids if b != bid]
+                origin, true_sensor, np.r_[xy, z], [blocks[b] for b in ids if b != bid],
+                occluders,
             )
             fit = (
                 _box_fit(clouds[bid], size, pose[3], free) if len(clouds[bid]) else None

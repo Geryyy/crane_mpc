@@ -39,6 +39,7 @@ STUD = (0.065, 0.025, 0.05)  # half base, half top, height m; wiki concrete_bloc
 RECESS = (0.075, 0.06)  # half opening, depth m
 K0_IN_WORLD = np.array([-6.939, 0.350, 1.141])  # world_model.yaml; K0 = truck yawed pi
 BOOM = "theta2_boom_joint"
+JAWS = (TCP_BODY, "K10_left_rail", "K12_right_rail")  # PZS100 frame and rails, pzs100_description
 NAMES = canonical_joints()
 
 
@@ -210,6 +211,9 @@ class World:
             for r in (0, 1)
         ]
         self.hand_geoms = self.hand_sets[0]
+        self.jaw_geoms = [g for b in JAWS for g in geoms(name(mj.mjtObj.mjOBJ_BODY, b))
+                          if m.geom_type[g] == mj.mjtGeom.mjGEOM_MESH and m.geom_group[g] == 1]
+        self.occluder = None
         on = np.r_[
             [name(mj.mjtObj.mjOBJ_GEOM, "ground")], *[geoms(b) for b in self.bodies]
         ]
@@ -288,6 +292,24 @@ class World:
             )
         self.payload = self.load = MASS
         self._seed(q)
+        if getattr(self.options, "jaw_occlusion", False):
+            self.occluder = self.perception.Occluder(self._jaws())
+
+    def _jaws(self):
+        """The gripper's visual meshes (rails at the plant's q8) in the hand frame as gripped:
+        they ride on the block, elastic offset and all."""
+        m, d, mj = self.model, self.data, self.mj
+        Rm, pm = d.xmat[self.mount].reshape(3, 3), d.xpos[self.mount]
+        Rh = np.empty(9)
+        mj.mju_quat2Mat(Rh, m.body_quat[self.hand])
+        parts = []
+        for g in self.jaw_geoms:
+            k = m.geom_dataid[g]
+            v = m.mesh_vert[m.mesh_vertadr[k] : m.mesh_vertadr[k] + m.mesh_vertnum[k]]
+            v = v @ d.geom_xmat[g].reshape(3, 3).T + d.geom_xpos[g]
+            f = m.mesh_face[m.mesh_faceadr[k] : m.mesh_faceadr[k] + m.mesh_facenum[k]]
+            parts.append((((v - pm) @ Rm - self.hand_pos) @ Rh.reshape(3, 3), f))
+        return parts
 
     def release(self, shift_across=0.0):
         """Jaws open: the carried block becomes a free body at its pose and velocity."""
@@ -316,6 +338,7 @@ class World:
             0.0,
             "placed",
         )
+        self.occluder = None
 
     @contextlib.contextmanager
     def _kept(self):
@@ -399,7 +422,8 @@ class World:
     def blocks(self):
         """Blocks in the jaws or set down, as perception wants them."""
         return {
-            i: {"pose": self.block_pose(i), "size": SIZE}
+            i: {"pose": self.block_pose(i), "size": SIZE,
+                "occluder": self.occluder if i == self.carried else None}
             for i in self.ids
             if self.where[i] != "parked"
         }

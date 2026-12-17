@@ -119,6 +119,11 @@ def arguments(argv):
         "two values: radial, tangential",
     )
     parser.add_argument(
+        "--jaw-occlusion",
+        action="store_true",
+        help="the gripper's meshes stop lidar rays while a block is in the jaws",
+    )
+    parser.add_argument(
         "--plan-targets", action="store_true", help="every target from the plan"
     )
     parser.add_argument(
