@@ -95,10 +95,17 @@ def test_occluder_rides_on_the_block_yaw():
 
 
 def test_occluder_hides_its_block_from_the_scan():
-    lidar = P.Perception(dict(OFF, merge=1.0), seed=0)
+    lidar = P.Perception(OFF, seed=0)  # no cloud source: still ray-cast
     pose = (4.5, 0.0, -0.65, np.pi / 2)
     shell = P.Occluder([box_mesh((-0.5, -0.35, -0.35), (0.5, 0.35, 0.35))])
     seen = {"b": {"pose": pose, "size": SIZE}}
     hidden = {"b": {"pose": pose, "size": SIZE, "occluder": shell}}
     assert lidar.measure_block(seen, "b", state(Q, 0), "column") is not None
     assert lidar.measure_block(hidden, "b", state(Q, 0), "column") is None
+
+
+def test_random_sources_draw_independently():
+    actuation = pytest.importorskip("actuation")
+    sources = ("perception", "shift", "yaw", "tilt", "bias", "creep")  # run_wall + actuation
+    draws = np.array([actuation.stream(3, k).standard_normal(500) for k in sources])
+    assert np.abs(np.corrcoef(draws)[np.triu_indices(len(sources), 1)]).max() < 0.2

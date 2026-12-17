@@ -31,7 +31,8 @@ from pathlib import Path
 
 import numpy as np
 
-# noise, sampling, distortion, merge act on the point cloud; all four off skips the ray-cast
+# noise, sampling, distortion, merge act on the point cloud; all four off and no occluder skips
+# the ray-cast
 SOURCES = (
     "noise",
     "sampling",
@@ -403,7 +404,7 @@ class Perception:
             raise ValueError(f"unknown sources {sorted(unknown)}, known {SOURCES}")
         self.scales = {name: 1.0 for name in SOURCES}
         self.scales.update(scales or {})
-        self.rng = np.random.default_rng(seed)
+        self.rng = np.random.default_rng(seed)  # int or run_wall's Generator
         self.mount_error = {  # translation, rotation vector in the sensor's parent frame
             "column": (np.array(COLUMN_OFFSET), self.rng.normal(0.0, MOUNT_ROT_SD)),
             "tip": (
@@ -475,7 +476,7 @@ class Perception:
         blocks = {bid: _block(world, bid) for bid in _ids(world)}
         cloud = any(
             self._scale(s) for s in ("noise", "sampling", "distortion", "merge")
-        )
+        ) or any(_occluder(world, b) is not None for b in blocks)
         estimates = (
             self._fit_scan(blocks, block_ids, true_sensor, world)
             if cloud

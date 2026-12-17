@@ -92,6 +92,7 @@ def load_segment(path):
             k: np.atleast_1d(np.asarray(v, float)).tolist() for k, v in events.items()
         },
         "payload": float(raw["payload"]) if "payload" in raw else 0.0,
+        "rail": columns[TOOL_INDEX] is not None,  # False: q8 = 0
         "p_A": np.asarray(raw["p_A"], float)[:, 1] if "p_A" in raw else None,  # bar, boom
         "truck": np.asarray(raw["q"], float)[:, truck].mean(axis=0) if len(truck) == 2 else None,
     }

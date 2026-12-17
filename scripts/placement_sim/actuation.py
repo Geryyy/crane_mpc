@@ -129,6 +129,11 @@ MOVING_V = 0.0005  # rad/s (m/s): a start faster than this begins at the band ed
 _CREEP_RNG = []  # one generator per process, seeded from options.seed
 
 
+def stream(seed, source):
+    """Generator of one random source: switching a source off shifts no other's draws."""
+    return np.random.default_rng([seed or 0, *source.encode()])
+
+
 def add_arguments(parser) -> None:
     group = parser.add_argument_group("measured actuation (off unless given; value = scale)")
     for name, what in (("map", "static map |u| -> delivered, replaces Psi gain"),
@@ -349,7 +354,7 @@ class Chain:
         self.creep = np.zeros(n)
         if on["creep"] is not None:
             if not _CREEP_RNG:
-                _CREEP_RNG.append(np.random.default_rng(getattr(options, "seed", None) or 0))
+                _CREEP_RNG.append(stream(getattr(options, "seed", None), "creep"))
             for a, (mean, sd) in p["chain_creep"].items():
                 self.creep[AXES.index(a)] = on["creep"] * (
                     mean + sd * _CREEP_RNG[0].standard_normal())

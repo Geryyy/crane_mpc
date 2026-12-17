@@ -152,7 +152,10 @@ def transfer_start(options, slot):
     if not path:
         raise SystemExit(f"no transfer segment for {run} {slot} in {options.segments}")
     with contextlib.redirect_stdout(io.StringIO()):
-        return replay.load_segment(path[0])["q"][0]
+        segment = replay.load_segment(path[0])
+    if not segment["rail"]:
+        raise SystemExit(f"{path[0]}: no gripper rail joint, the jaws need the recorded q8")
+    return segment["q"][0]
 
 
 def unit(x):
@@ -185,12 +188,13 @@ def targets(item, previous, placed):
 
 def main(argv=None) -> int:
     options, (perception, elastic) = arguments(argv)
-    rng = np.random.default_rng(options.seed)
+    rng = {k: actuation.stream(options.seed, k)
+           for k in ("perception", "shift", "yaw", "tilt", "bias")}
     if hasattr(perception, "configure"):
         scales = {
             k: float(v) for k, v in (s.split("=") for s in options.perception_scale)
         }
-        perception.configure(scales or None, options.seed)
+        perception.configure(scales or None, rng["perception"])
     plan = yaml.safe_load(PLANS.read_text())["wall_plans"][options.plan]
     items = plan["sequence"]
     blocks = [plan["block_bindings"][it["id"]] for it in items]
@@ -209,11 +213,10 @@ def main(argv=None) -> int:
         it.get("absolute_position", it.get("fallback_absolute_position"))[2] > ground
         for it in items
     ]
-    world = W.World(options, blocks, recessed, perception, elastic, rng)
+    world = W.World(options, blocks, recessed, perception, elastic, rng["bias"])
     moves = Moves(options)
     seq = Sequence(world, moves, options)
     started, rows, placed, previous = time.perf_counter(), [], {}, None
-    tilt_rng = np.random.default_rng([options.seed, 363])  # own stream: other draws stay paired
     for item, block in zip(items, blocks):
         slot = item["id"]
         if options.plan_targets or options.absolute_placement:
@@ -225,18 +228,18 @@ def main(argv=None) -> int:
         previous = previous_next
         T, A, yaw = W.to_k0(T_w), W.to_k0(A_w), W.wrap(yaw_w + np.pi)
         shift = (
-            rng.normal(0.0, options.grasp_shift_sd, 2)
+            rng["shift"].normal(0.0, options.grasp_shift_sd, 2)
             if options.grasp_shift_sd
             else (0, 0)
         )
         world.attach(
             block,
             transfer_start(options, slot),
-            rng.normal(options.grasp_yaw_mean, options.grasp_yaw_sd)
+            rng["yaw"].normal(options.grasp_yaw_mean, options.grasp_yaw_sd)
             if options.grasp_yaw_sd
             else options.grasp_yaw_mean,
             shift,
-            tilt_rng.normal(0.0, options.grasp_tilt_sd),
+            rng["tilt"].normal(0.0, options.grasp_tilt_sd),
         )
         first = len(world.log)
         ev = seq.place(block, T, yaw, A)

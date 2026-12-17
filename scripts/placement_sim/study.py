@@ -132,6 +132,8 @@ def main(argv=None) -> int:
     rev = REV.read_text() if REV.exists() else subprocess.run(
         ["git", "-C", str(HERE), "describe", "--always", "--dirty"], capture_output=True,
         text=True).stdout
+    if o.study and not o.list and (not rev.strip() or "dirty" in rev or "unsynced" in rev):
+        raise SystemExit(f"REV {rev!r}: commit, then sync_remote.sh")
     for study in studies:
         table = cells(study, o.best_act, o.best_perc)
         names = o.cells.split(",") if o.cells else list(table)
@@ -148,6 +150,8 @@ def main(argv=None) -> int:
                 if pin.exists() and pin.read_text() != text:
                     raise SystemExit(f"{d}: {pin.name} changed since the first run, move the cell "
                                      f"away\n  was {pin.read_text()}  now {text}")
+                if not pin.exists() and any(d.glob("*.csv")):
+                    raise SystemExit(f"{d}: results without {pin.name}, move the cell away")
                 pin.write_text(text)
             for plan in o.plans.split(","):
                 for seed in range(o.seed0, o.seed0 + o.seeds):
