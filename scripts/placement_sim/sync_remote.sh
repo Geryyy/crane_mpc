@@ -11,7 +11,8 @@ $E "${H}" "cat $D/REV 2>/dev/null" > "$T/old" || true
   for r in crane_mpc crane_model crane_ocp crane_planning concrete_block_motion_planning \
            concrete_block_assembly_planning; do
     h=unsynced
-    for c in $(git -C "$S/$r" rev-parse --short HEAD) $(awk -v r=$r '$1 == r {print $2}' "$T/old"); do
+    old=$(awk -v r=$r '$1 == r {print $2}' "$T/old")
+    for c in $(git -C "$S/$r" rev-parse --short HEAD) $old; do
       [ "$c" = unsynced ] && continue
       rm -rf "$T/$r"; mkdir "$T/$r"
       git -C "$S/$r" archive "$c" | tar -x -C "$T/$r"; rm -rf "$T/$r/scripts/placement_sim"

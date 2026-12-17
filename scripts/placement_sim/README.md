@@ -43,7 +43,59 @@ Not matched yet: telescope at low speed (34 mm held out), rotator over transfers
 swings creep in the sim (3.6 vs 0.3 mrad). Tip encoder reads +26.7 mrad off the model hang, constant
 over poses (zero offset or pin play, not separable from joint data).
 
-## Calibration gate (step 7), v4 2026-12-10: passed, 15 of 15 rows
+## Calibration gate (step 7), v5 2026-12-17: not passed, 14 of 15 rows (c_short cross)
+
+    ./gate.py ~/cbs_replay_1118/gate/g5/h8_o1_r05_t25_g15/wall*.csv  # runs: r363/cal5.sh CFG
+
+As-run config (`study.py` WORLD + CHAIN + EMPIRICAL): v4 + `--chain-hyst` (8 sp) + `--jaw-occlusion`
++ `--grasp-tilt-sd 0.015` (in-hand tilt about the jaw axis, contact analysis); in-hand bias as v4.
+3 plans x 10 seeds, code 1ac28fe. Every g5 cell dir (`hH_oO_rRR_tTT[_c0][_gGG]`: hysteresis sp,
+occlusion, bias mm, creep off, tilt mrad) holds `flags.txt` and `REV` (`sync_remote.sh`).
+
+| term | sim along | v4 along | field along | sim cross | v4 cross | field cross |
+|---|---|---|---|---|---|---|
+| b | 13.1 [11.5, 14.7] | 13.7 | 13.5 [9.3, 24.7] | 14.0 [12.5, 15.3] | 14.2 | 11.9 [8.2, 21.8] |
+| c_short | 25.9 [21.8, 29.4] | 24.9 | 14.4 [9.9, 26.2] | **25.6 [16.6, 34.1]** | 15.1 | 12.2 [8.4, 22.3] |
+| c_hang | 13.2 [10.7, 15.4] | 13.5 | 8.1 [5.6, 14.8] | 6.6 [5.3, 7.8] | 4.9 | 6.6 [4.6, 12.1] |
+| c_cmd | 13.8 [11.6, 15.9] | 13.3 | 9.1 [6.3, 16.6] | 7.5 [5.5, 9.2] | 6.9 | 4.9 [3.3, 8.9] |
+| d | 24.0 [20.2, 27.9] | 17.9 | 17.1 [11.5, 32.7] | 28.1 [22.9, 33.7] | 23.8 | 26.2 [17.7, 50.2] |
+| e | 23.1 [18.7, 27.0] | 25.0 | 18.6 [12.5, 35.6] | 20.8 [17.4, 24.7] | 21.0 | 27.0 [18.2, 51.7] |
+| f | 27.1 [23.3, 31.9] | 37.1 | 34.9 [23.6, 66.9] | 27.0 [21.4, 32.4] | 28.8 | 20.5 [13.8, 39.2] |
+| neighbour pitch, m | 0.916 [0.912, 0.920] | 0.916 | 0.930 (0.924-0.942, n 3) | | | |
+
+c_short along passes by 0.3 mm. Pitch on the +-10 mm band; true pitch 0.916 (v4 0.913, the tilt).
+Grasp offset lidar - FK TCP, sd in mm, pooled (within-wall), bias 0 cells without tilt:
+
+| | sim v5 | occlusion, bias 0 | no occlusion, bias 0 | field |
+|---|---|---|---|---|
+| first pass radial | 15.2 (9.4) | 13.3 (7.4) | 13.3 (7.5) | 9.0 [6.2, 16.4] |
+| first pass tangential | 24.3 (25.7) | 18.8 (4.8) | 18.9 (5.3) | 25.0 [17.2, 45.6] |
+| first - pickup radial | 19.0 (10.7) | 16.6 (8.6) | 16.6 (8.7) | 29.9 [20.6, 54.6] |
+| first - pickup tangential | 28.9 (25.7) | 17.9 (7.4) | 17.7 (7.2) | 37.8 [26.0, 69.0] |
+| first - lift radial | 17.0 (8.3) | 16.6 (8.6) | 16.6 (8.7) | 17.6 [12.1, 32.1] |
+| first - lift tangential | 18.0 (6.4) | 17.9 (7.4) | 17.7 (7.2) | 37.3 [25.7, 68.1] |
+| in-hand yaw, mrad | 26.7 | 29.7 | 30.1 | 31.0 [21.3, 56.6] |
+
+Changelog v4 -> v5. Jaw occlusion: the PZS100 visual meshes (frame, rails at the plant's q8, 0.187 m
+as recorded) ride on the carried block in the ray-cast, their own returns dropped as blockpose's
+self-filter does. They hide 9-36 % of the block's returns (rail posts over the top-face ends, the
+pad bar on the side face), but the known-box fit barely moves: c0_b0 pickup readings paired by seed,
+occlusion - none radial -0.2 sd 0.2, tangential -0.1 sd 0.4, max 2 mm. The grasp offsets are the
+same with and without it (table), so occlusion explains none of the in-hand bias and the bias stays
+at 5 / 25 mm, no new grid. Not modelled: gripper returns the self-filter keeps (inner clearance
+8 cm) joining the block's cluster. Hysteresis 8 sp is what moves c_short: wall_2_1_store c0_b0
+ends entry b at -6.9 mrad slew error (v4 +3.5). With Psi's -6.9 step the falling branch reads
+|sp| + 8 = 14.9, past the -q1 edge 12.9, so the valve stays open until u changes sign. Without
+tilt, c_short along / cross: hysteresis off (v4) 24.9 / 15.1, 4 sp 22.2 / 18.8 (c_cmd cross 9.3,
+out by 0.4), 8 sp 26.0-26.5 / 26.7-28.3, 8 sp with the creep off 27.5 / 28.4 (d cross 28 -> 20).
+With tilt, hysteresis 4 sp (`h4_o1_r05_t25_g15`) passes all 15 rows: c_short 22.1 / 18.6 (cross
+0.3 mm inside), c_cmd cross 8.7 (bound 8.9), d 19.2 / 25.3, pitch 0.918; 5 of 86 failed, 25 walls.
+Open loop (`replay.py`, 12 place segments, creep at its mean): hysteresis alone takes the median
+slew error at load-off -4.0 -> +0.1 mrad, the creep alone -0.1, both +4.5. The two overlap on the
+neighbours (c0_b1 -9..-4 -> 0..+6 mrad), so the creep, fitted without hysteresis, double counts there.
+Failures 7 of 84 placements (5 stroke early, 2 in-air final miss), 23 of 30 walls complete.
+
+### v4 2026-12-10: passed, 15 of 15 rows
 
     ./gate.py ~/cbs_replay_1118/gate/g4/r05_t25_s00/wall*.csv  # runs: g4/cal4.sh CFG (rRR_tTT_sSS)
 
@@ -184,6 +236,7 @@ lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 
     ./study.py A; ./study.py B; ./study.py C --best-act X; ./study.py D --best-act X --best-perc Y
     ~/cbs_replay_1118/studies/run_all.sh     # all four, best of A/B picked by true wall success
 
+v5 (`studies_v5`, not run yet): base = gate v5, `study.py` writes `REV` next to `flags.txt`.
 Base = gate v4 (results `~/cbs_replay_1118/studies_v4`; v3 `studies_v3`, v2 `studies/`); A/B/C
 deployed cells reuse gate g4/r05_t25_s00. B/off and D/ideal also drop the in-hand bias (a reading
 error). Best of A/B, v4: cmp0 / tip_ideal (cmp0 and step_db0_cmp0 tie on walls 47 %, cmp0 by true
