@@ -6,6 +6,7 @@ Per model of the sub-models the gate does not pin down (slew hysteresis x jaw oc
 
     ./study.py G --model h17_o1,h4_o0 --seeds 5          # both gates (11-18 fit, 11-16 test)
     ./study.py A --model h17_o1 --seed0 20               # lever set of A on fresh seeds
+    ./study.py E --model h17_o1 --seed0 20               # A cells on the 11-16 config
     ./study.py C --cells absplace_tip_dep --seeds 1 --plans wall_2_1_d45 --workers 1   # smoke
     ./study.py --list
 
@@ -180,6 +181,7 @@ LEVERS = {  # v6 default cells
     "B": ["off", "noise0", "bias0"],
     "C": ["absplace_column_dep", "rel_tip_dep", "scan_tip_dep", "absplace_tip_dep"],
     "D": ["ideal"],
+    "E": ["deployed", "cmp0"],  # A levers on the 11-16 day (slew stop dominant)
 }
 
 
@@ -200,6 +202,8 @@ def cells(study):
             for m in MODE
             for mount in ("column", "tip")
         }
+    if study == "E":
+        return {k: (ACT[k], DAY_1116) for k in ACT}
     if study == "D":
         return {"ideal": (None, PERC["off"])}
     raise SystemExit(f"unknown study {study}")

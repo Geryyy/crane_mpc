@@ -358,6 +358,7 @@ lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 
 
     ./study.py G --model h17_o1,h4_o0 --seeds 5      # both gates per model (11-16: --day 1116)
     ./study.py A --model h17_o1 --seed0 20           # LEVERS on fresh seeds, per surviving model
+    ./study.py E --model h17_o1 --seed0 20           # deployed vs cmp0 on the 11-16 config
 
 v6 (`studies_v6/<model>/`): the 11-18 gate does not pin the lever effects (v4 and v5c both pass,
 yet no lost motion +19 vs +2 points), so each lever runs on every model of the sub-models the gate
