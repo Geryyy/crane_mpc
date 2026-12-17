@@ -17,8 +17,12 @@ Segments: `records/analysis_2026-11-18/replay/extract_replay.py` (bag host) -> `
   motion -> C3 (no Psi gain, no C3 dead time). Elements off unless given, value = scale:
   `--chain-floor` (boom lowering ~3.5 mrad/s at any opening), `--chain-band` (Coulomb band x oil
   compliance from `friction/`: slew 4.5/6.7 mrad, telescope 4.5 mm per start), `--chain-backlash`
-  (rotator 10 mrad), `--chain-hyst` (spool edge hysteresis, slew 4 sp x1e3). Study knobs:
-  `--chain-psi-step S` (step = S x the simulated valve's edge, so step + deadband 0 = no step), `--chain-deadband S`, `--chain-compliance S`, `chain_gain`.
+  (rotator 10 mrad), `--chain-hyst` (spool edge hysteresis, slew 8 sp x1e3 falling vs rising:
+  `friction/ramp_edge` median, 4-13 over the two ramps and directions; reset when sp changes sign;
+  was 4 and never on before v5). Study knobs: `--chain-psi-step S` (step = S x the simulated
+  valve's edge, so step + deadband 0 = no step), `--chain-deadband S`, both `S` or per direction
+  `S+,S-` (`1.25,1`: +q1 edge only), `--chain-compliance S`, `chain_gain`. Deadband > 1 stretches
+  H below the edge and shifts it above (before v5 it also scaled the sub-edge flow up; never run).
   Run with `--act-chain --chain-floor --chain-band --chain-backlash`.
 - `--chain-creep S`: empirical stand-in for the stroke creep below, cause not modelled. While the
   boom is commanded down (u_ha < 0) and |u_sw| < 2 mrad/s the slew gets a +theta1 velocity drawn
@@ -195,6 +199,10 @@ radial the relative cells lead again. `run_wall.py --absolute-placement`: plan t
 no in-air loop, waypoint = target - pickup grasp offset (lidar - FK TCP before the transfer, held in
 the radial/tangential frame); one observing in-air scan for the budget terms only. The sim is not
 run-to-run deterministic (two daa37a1 runs of one seed differ from the second block on).
+
+Study A edge drift (v5, not run yet): `db{075,125,15}{p,m}` scale the +q1 (`p`) or -q1 (`m`) edge
+alone, deployed Psi (11-16 -> 11-18 the +q1 edge moved 9 -> 15); `step_db...` the same with Psi
+re-matched to the drifted edge.
 
 Study A slew machines (chain knobs; `study.py --list`): `db05`/`db0` = better valve (overlap x 0.5 / 0),
 deployed Psi -> over-compensation, the Psi step now lands 9-15 mrad/s into the flow; `step` = Psi
