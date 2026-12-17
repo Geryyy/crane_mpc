@@ -45,6 +45,15 @@ RUNS = {
     "wall_2_1_rot90": "run3",
     "wall_2_1_store": "run5",
 }  # 11-18 bags
+RUNS_1116 = {
+    "wall_2_1": "run1",
+    "wall_2_1_rot90": {
+        "c0_b0": "run6",
+        "c0_b1": "run6",
+        "c1_b0": "run4",
+    },  # run4 built at y -1
+    "wall_2_1_store": "run8",
+}  # 11-16 bags, segments_1116.py
 APPROACH_LATERAL = 0.30 * np.tan(
     np.radians(18.0)
 )  # m, wall_plan_server: height x tan(angle)
@@ -62,7 +71,13 @@ def arguments(argv):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("plan", choices=sorted(RUNS))
+    parser.add_argument("plan", choices=sorted(RUNS | RUNS_1116))
+    parser.add_argument(
+        "--day",
+        choices=("1118", "1116"),
+        default="1118",
+        help="transfer starts from this lab day",
+    )
     parser.add_argument("--perception", default="perception_stub", help="module")
     parser.add_argument("--elastic", default="elastic_stub", help="module")
     parser.add_argument(
@@ -85,8 +100,7 @@ def arguments(argv):
     parser.add_argument(
         "--segments",
         type=Path,
-        default=Path.home() / "cbs_replay_1118",
-        help="extract_replay npz, for the transfer start poses",
+        help="transfer start npz; default ~/cbs_replay_<day>",
     )
     parser.add_argument(
         "--no-studs",
@@ -143,18 +157,22 @@ def arguments(argv):
     parser.set_defaults(payload_mass=None, payload_com=None)
     options = parser.parse_args(argv)
     options.seed = 0 if options.seed is None else options.seed
+    options.segments = options.segments or Path.home() / f"cbs_replay_{options.day}"
     return options, modules
 
 
 def transfer_start(options, slot):
-    run = RUNS[options.plan]
+    run = (RUNS_1116 if options.day == "1116" else RUNS)[options.plan]
+    run = run[slot] if isinstance(run, dict) else run
     path = sorted(options.segments.glob(f"*-{run}_{slot}_transfer.npz"))
     if not path:
         raise SystemExit(f"no transfer segment for {run} {slot} in {options.segments}")
     with contextlib.redirect_stdout(io.StringIO()):
         segment = replay.load_segment(path[0])
     if not segment["rail"]:
-        raise SystemExit(f"{path[0]}: no gripper rail joint, the jaws need the recorded q8")
+        raise SystemExit(
+            f"{path[0]}: no gripper rail joint, the jaws need the recorded q8"
+        )
     return segment["q"][0]
 
 
@@ -188,8 +206,10 @@ def targets(item, previous, placed):
 
 def main(argv=None) -> int:
     options, (perception, elastic) = arguments(argv)
-    rng = {k: actuation.stream(options.seed, k)
-           for k in ("perception", "shift", "yaw", "tilt", "bias")}
+    rng = {
+        k: actuation.stream(options.seed, k)
+        for k in ("perception", "shift", "yaw", "tilt", "bias")
+    }
     if hasattr(perception, "configure"):
         scales = {
             k: float(v) for k, v in (s.split("=") for s in options.perception_scale)

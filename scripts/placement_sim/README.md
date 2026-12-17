@@ -356,10 +356,17 @@ lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 
 
 ## Improvement studies (step 8)
 
-    ./study.py A; ./study.py B; ./study.py C --best-act X; ./study.py D --best-act X --best-perc Y
-    ~/cbs_replay_1118/studies/run_all.sh     # all four, best of A/B picked by true wall success
+    ./study.py G --model h17_o1,h4_o0 --seeds 5      # both gates per model (11-16: --day 1116)
+    ./study.py A --model h17_o1 --seed0 20           # LEVERS on fresh seeds, per surviving model
 
-v5 (`studies_v5`, not run yet): base = gate v5c, `study.py` writes `REV` next to `flags.txt`.
+v6 (`studies_v6/<model>/`): the 11-18 gate does not pin the lever effects (v4 and v5c both pass,
+yet no lost motion +19 vs +2 points), so each lever runs on every model of the sub-models the gate
+barely tests that passes both gates: slew hysteresis 4 / +1-7 / 8 sp x jaw occlusion on / off,
+creep refit per hysteresis on the 11-18 train 8 (`creep_fit.py`), bias as v4. 11-16 gate
+(`run_wall.py --day 1116`, starts from `segments_1116.py`): 11-16 Psi and +q1 edge 9.2 sp
+(`hydraulics_H/H_static.csv`, 11-16; -q1 as 11-18), a test of the 11-18 fit, not a fit target.
+No best-of selection. v5 (`studies_v5`): base = gate v5c; best of A/B picked by wall success
+gave step_db0_cmp0 / angle0, both within the noise (+2 points), dropped.
 Base = gate v4 (results `~/cbs_replay_1118/studies_v4`; v3 `studies_v3`, v2 `studies/`); A/B/C
 deployed cells reuse gate g4/r05_t25_s00. B/off and D/ideal also drop the in-hand bias (a reading
 error). Best of A/B, v4: cmp0 / tip_ideal (cmp0 and step_db0_cmp0 tie on walls 47 %, cmp0 by true
@@ -374,7 +381,8 @@ isotropic 23 mm bias the in-air-loop cells lost most and the absolute cells tied
 radial the relative cells lead again. `run_wall.py --absolute-placement`: plan targets,
 no in-air loop, waypoint = target - pickup grasp offset (lidar - FK TCP before the transfer, held in
 the radial/tangential frame); one observing in-air scan for the budget terms only. The sim is not
-run-to-run deterministic (two daa37a1 runs of one seed differ from the second block on).
+deterministic per seed since v5b (one stream per source): 300 rerun walls of v5 and the deployed cell
+against gate v5c repeat bit for bit; before v5b (daa37a1) runs of one seed differed.
 
 Study A edge drift (v5, not run yet): `db{075,125,15}{p,m}` scale the +q1 (`p`) or -q1 (`m`) edge
 alone, deployed Psi (11-16 -> 11-18 the +q1 edge moved 9 -> 15); `step_db...` the same with Psi

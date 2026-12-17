@@ -2,10 +2,11 @@
 """
 Calibration gate (issue 363 step 7): run_wall csvs against the 11-18 field budget.
 
-    ./gate.py RUN.csv [...] [--out gate.csv]
+    ./gate.py RUN.csv [...] [--out gate.csv] [--day 1116]
 
 RMS per term and axis over all placements of all seeds, bootstrap 95 % interval over seeds,
-next to the field RMS and its interval (`paper_aic/data/field/field_budget_rms.csv`, day 1118).
+next to the field RMS and its interval (`paper_aic/data/field/field_budget_rms.csv`, --day).
+11-16: out-of-sample test of a model fitted on 11-18 (run_wall --day 1116), not a fit target.
 Pass: the sim RMS inside the field interval. Pitch and contact offset: the neighbour rows.
 """
 
@@ -55,9 +56,16 @@ def main(argv=None) -> int:
     )
     parser.add_argument("csv", nargs="+", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument(
+        "--day",
+        type=int,
+        choices=(1118, 1116),
+        default=1118,
+        help="field day; 1116 has no pitch row",
+    )
     o = parser.parse_args(argv)
     df = pd.concat([pd.read_csv(p) for p in o.csv], ignore_index=True)
-    field = pd.read_csv(FIELD / "field_budget_rms.csv").query("day == 1118")
+    field = pd.read_csv(FIELD / "field_budget_rms.csv").query("day == @o.day")
     walls = df.groupby(["plan", "seed"]).status.agg(
         lambda s: (s == "ok").all() and len(s) == 3
     )
@@ -66,7 +74,7 @@ def main(argv=None) -> int:
         for axis in ("along", "cross"):
             col = f"{term}_{axis}_mm"
             f = field.query("term == @term and axis == @axis").iloc[0].copy()
-            if (term, axis) in FIELD_FIX:
+            if o.day == 1118 and (term, axis) in FIELD_FIX:
                 f["rms"], f["lo"], f["hi"] = FIELD_FIX[term, axis]
             x = df[col] if col in df else pd.Series(dtype=float)
             s = rms(x)
@@ -87,7 +95,7 @@ def main(argv=None) -> int:
                 )
             )
     nb = df[df.slot == "c0_b1"]
-    if "pitch_m" in nb and nb.pitch_m.notna().any():
+    if o.day == 1118 and "pitch_m" in nb and nb.pitch_m.notna().any():
         lo, hi = boot(nb, "pitch_m", np.nanmean)
         fp = np.array(FIELD_PITCH)
         rows.append(
