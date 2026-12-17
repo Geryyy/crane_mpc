@@ -411,3 +411,50 @@ from then are invalid. Genuine, kept: a symmetric step is a 2 mrad/s relay at u 
 P-only slew JTC it overshoots -theta1 corrections across the lost-motion band (`step`: in-air loop
 misses alternate +-80 mm on wall_2_1_store) and, with no lost motion (`step_cmp0`), locks onto the
 2.8 s pendulum and hunts up to 100+ mrad.
+
+### Tip lidar under the PZS100, one-scan relative (8c02b7d, da1c33d)
+
+The tip lidar sits 0.35 m back and 0.10 m up of K5, about as far back as the inner telescope carries
+it (it stands q4 + 0.06 m out of the outer tube, 0.44-1.22 m at the 11-18 transfers). From there the
+PZS100 frame (0.72 x 0.93 m, 0.72 m above the block top, wider than the block) and the rails hide
+every side face and 72-94 % of the top: 8 % of the block's rays reach the tip (column 83 %). The
+visible patch lies between block edges whose outsides the frame hides too, so no free edge anchors
+the box, and top returns alone fix no xy: v5 read the patch centre, 100-230 mm off and flipping scan
+to scan. blockpose has an FK prior for the block in the PZS100 (`detector.yaml` pose_priors.fk);
+`_box_fit` now takes it along an axis cut on both sides, moved just enough to hold the returns. The
+prior is what the BT believes (rigid FK TCP + 1.05 m along its z, TCP yaw), 48-76 mm off the truth.
+Static, block in the jaws at the 9 transfer starts, all sources, 4 seeds x 10 scans, lidar - truth
+RMS radial / tangential: tip 93 / 121 (p95 285) -> 35 / 31 mm (p95 37), column 33 / 26 either way.
+Column readings are bit-identical, static and closed loop (rel_column_dep = gate g1118 h17_o1 wall
+for wall), so the gate is untouched.
+
+`--measure relative` (study C `scan`) read each block alone with the frame sources zeroed and never
+called `measure_relative`. Now every in-air reading of a block whose target was set against a placed
+block (neighbour, bridge: refined c0_b0) is block - reference from one scan + the reference's refined
+pose, which is also the reference's prior (blockpose request prior; without it the reference, partly
+under the load, flipped up to 430 mm and store c0_b1 ran out of in-air passes). Course start, plan
+targets and scans that miss the reference read absolute; the csv counts both (`n_rel`, `n_abs`).
+
+h17_o1, 11-18, seeds 0-9 x 3 plans (`~/cbs_replay_1118/tip_fix/`); o0 = occlusion off, seeds 0-4,
+column twin gate g1118 h17_o0. Rate: true |f| < 50 mm per placement, unreached = failed. Internal:
+block - (true c0_b0 + plan offset), neighbour and bridge, so c0_b0's refine error drops out.
+
+| cell | walls | rate | walls ok | f RMS along / cross mm | internal along / cross mm | one-scan reads |
+|---|---|---|---|---|---|---|
+| rel_column | 30 | 60 % | 10 % | 37 / 34 | 25 / 36 | |
+| rel_tip | 30 | 71 % | 30 % | 29 / 34 | 25 / 41 | |
+| scan_column | 30 | 59 % | 10 % | 38 / 34 | 26 / 36 | 4433 / 6438 |
+| scan_tip | 30 | 70 % | 37 % | 31 / 35 | 26 / 36 | 3562 / 6577 |
+| abs_column | 30 | 50 % | 20 % | 43 / 33 | 32 / 38 | |
+| abs_tip | 30 | 57 % | 33 % | 34 / 33 | 28 / 44 | |
+| absplace_column | 30 | 72 % | 47 % | 31 / 27 | 20 / 21 | |
+| absplace_tip | 30 | 63 % | 30 % | 30 / 39 | 25 / 24 | |
+| rel_column o0 | 15 | 64 % | 13 % | 36 / 37 | 26 / 41 | |
+| rel_tip o0 | 15 | 73 % | 33 % | 30 / 27 | 22 / 39 | |
+
+Tip and column tie within the noise (90 placements, about +-10 points); v5 had the tip 28-46 points
+below. The geometric gain does not show: under the PZS100 the tip reads the block in the jaws on FK
+along the hidden axes, so its error is FK's, which no single scan cancels, and a reference refined by
+the same lidar already cancels the constant frame errors, so one scan adds nothing over the deployed
+relative targets. Not modelled: the open gripper over the placed block at the refine (the occluder
+goes at release), which flatters the tip's refine of c0_b0.
