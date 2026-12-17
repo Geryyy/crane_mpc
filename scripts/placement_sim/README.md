@@ -301,7 +301,7 @@ lands at c0_b0's face plus the yaw corner (true pitch ~0.91), the field ones 10 
     ./study.py A; ./study.py B; ./study.py C --best-act X; ./study.py D --best-act X --best-perc Y
     ~/cbs_replay_1118/studies/run_all.sh     # all four, best of A/B picked by true wall success
 
-v5 (`studies_v5`, not run yet): base = gate v5b, `study.py` writes `REV` next to `flags.txt`.
+v5 (`studies_v5`, not run yet): base = gate v5c, `study.py` writes `REV` next to `flags.txt`.
 Base = gate v4 (results `~/cbs_replay_1118/studies_v4`; v3 `studies_v3`, v2 `studies/`); A/B/C
 deployed cells reuse gate g4/r05_t25_s00. B/off and D/ideal also drop the in-hand bias (a reading
 error). Best of A/B, v4: cmp0 / tip_ideal (cmp0 and step_db0_cmp0 tie on walls 47 %, cmp0 by true
