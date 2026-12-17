@@ -8,6 +8,7 @@ place_z + 0.35) -> entry b (level, 9.75 cm) -> re-fly <= 2x while > 2 cm short -
 the measured pose -> set-down stroke until load-off (one re-entry after a high stop) ->
 release -> empty lift -> lidar refine. Every move ends on the settle gate. A failed place
 ends the wall (no retry from the transfer). K0 throughout; targets are block centres.
+`--day 1116`: no re-fly (run_wall adds that tree's tilt leg to the approach).
 """
 
 import numpy as np
@@ -265,7 +266,8 @@ class Sequence:
             meas = self.measure(self.block, 2.7)
             ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
             short = (T[:2] - meas[:2]) @ (T[:2] - A)
-            if not (short > 0 and short**2 > REFLY**2 * np.sum((T[:2] - A) ** 2)):
+            refly = short > 0 and short**2 > REFLY**2 * np.sum((T[:2] - A) ** 2)
+            if not refly or getattr(self.o, "day", "1118") == "1116":  # 11-16 tree: no re-fly
                 break
             off_b = np.clip(off_b + 0.7 * (T[:2] - meas[:2]), -0.03, 0.03)
             t0 = self.w.t

@@ -57,6 +57,14 @@ RUNS_1116 = {
 APPROACH_LATERAL = 0.30 * np.tan(
     np.radians(18.0)
 )  # m, wall_plan_server: height x tan(angle)
+APPROACH_Z = 3.841  # m world, wall_plan_server place_a2b_approach_z_m
+TILT_1116 = np.array([0.0184, -0.0175])  # rad, K0 xy shift per m: 11-16 grip requests a -> b
+
+
+def approach_k0(A_w, T_w, day):
+    """Approach xy in K0; 11-16 tree: taken at APPROACH_Z in the tilted K0, a 7-9 cm leg."""
+    A = W.to_k0(A_w)
+    return A + TILT_1116 * (APPROACH_Z - T_w[2]) if day == "1116" else A
 
 
 def arguments(argv):
@@ -76,7 +84,7 @@ def arguments(argv):
         "--day",
         choices=("1118", "1116"),
         default="1118",
-        help="transfer starts from this lab day",
+        help="transfer starts and tree of this lab day (1116: tilt leg, no re-fly)",
     )
     parser.add_argument("--perception", default="perception_stub", help="module")
     parser.add_argument("--elastic", default="elastic_stub", help="module")
@@ -247,7 +255,8 @@ def main(argv=None) -> int:
             }
         T_w, yaw_w, A_w, previous_next = targets(item, previous, placed)
         previous = previous_next
-        T, A, yaw = W.to_k0(T_w), W.to_k0(A_w), W.wrap(yaw_w + np.pi)
+        T, A = W.to_k0(T_w), approach_k0(A_w, T_w, options.day)
+        yaw = W.wrap(yaw_w + np.pi)
         shift = (
             rng["shift"].normal(0.0, options.grasp_shift_sd, 2)
             if options.grasp_shift_sd
