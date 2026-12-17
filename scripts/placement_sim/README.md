@@ -17,9 +17,10 @@ Segments: `records/analysis_2026-11-18/replay/extract_replay.py` (bag host) -> `
   motion -> C3 (no Psi gain, no C3 dead time). Elements off unless given, value = scale:
   `--chain-floor` (boom lowering ~3.5 mrad/s at any opening), `--chain-band` (Coulomb band x oil
   compliance from `friction/`: slew 4.5/6.7 mrad, telescope 4.5 mm per start), `--chain-backlash`
-  (rotator 10 mrad), `--chain-hyst` (spool edge hysteresis, slew 8 sp x1e3 falling vs rising:
-  `friction/ramp_edge` median, 4-13 over the two ramps and directions; reset when sp changes sign;
-  was 4 and never on before v5). Study knobs: `--chain-psi-step S` (step = S x the simulated
+  (rotator 10 mrad), `--chain-hyst S[,S-]` (spool edge hysteresis, falling vs rising, reset when
+  sp changes sign; slew +1 / -7 sp x1e3 since v5c, measured on the 11-18 replays (gate v5c);
+  v5/v5b 8 both ways from the `friction/ramp_edge` campaign ramps; was 4 and never on before v5).
+  Study knobs: `--chain-psi-step S` (step = S x the simulated
   valve's edge, so step + deadband 0 = no step), `--chain-deadband S`, both `S` or per direction
   `S+,S-` (`1.25,1`: +q1 edge only), `--chain-compliance S`, `chain_gain`. Deadband > 1 stretches
   H below the edge and shifts it above (before v5 it also scaled the sub-edge flow up; never run).
@@ -33,8 +34,9 @@ Segments: `records/analysis_2026-11-18/replay/extract_replay.py` (bag host) -> `
   median over 11 places, -2.5 -> +0.5 mrad; train |error at load-off| 4.3 -> 1.5 mrad, the 3
   held-out places 3.8 -> 8.8 (one outlier each way, n too small to tell). Held out: run1 c0_b2,
   run3 c0_b1, run5 c0_b0; run2 c1_b0 has no load-off. As-run since v3: all 12, N(0.30, 0.47);
-  since v5b refit with hysteresis 8 on, N(0.24, 0.51) (train 8: N(0.19, 0.25)). Hysteresis does not
-  explain the creep: it acts at the end of slew moves, outside the creep's samples.
+  v5b refit with hysteresis 8, N(0.24, 0.51) (train 8: N(0.19, 0.25)); v5c with +1 / -7, N(0.29,
+  0.47) (train 8: N(0.20, 0.22)). Hysteresis does not explain the creep: it acts at the end of slew
+  moves, outside the creep's samples.
 - `passive.py` — tip/tilt Coulomb friction 45 / 25 N m, payload com 0.95 m below K8, start at the
   model hang plus the recorded swing.
 
@@ -46,7 +48,63 @@ Not matched yet: telescope at low speed (34 mm held out), rotator over transfers
 swings creep in the sim (3.6 vs 0.3 mrad). Tip encoder reads +26.7 mrad off the model hang, constant
 over poses (zero offset or pin play, not separable from joint data).
 
-## Calibration gate (step 7), v5b 2026-12-17: not passed, 14 of 15 rows (c_short cross)
+## Calibration gate (step 7), v5c 2026-12-17: passed, 15 of 15 rows on 60 walls
+
+    ./gate.py ~/cbs_replay_1118/gate/g5c/h1-7_o1_r05_t25_g15_k29_47_s*/wall*.csv  # runs: r363/cal5c.sh 0 10
+
+As-run config (`study.py` WORLD + CHAIN + EMPIRICAL): v5b with the slew hysteresis per direction,
++1 / -7 sp (measured below), and the creep refit under it, N(0.29, 0.47) mrad/s. 3 plans x 20 seeds
+in two blocks (seeds 0-9, 10-19), code 4bf7343. A block alone moves rows by up to 4 mm, so the gate
+is judged on the 60 walls.
+
+| term | sim along, 60 walls | s0 / s10 | field along | sim cross, 60 walls | s0 / s10 | field cross |
+|---|---|---|---|---|---|---|
+| b | 13.5 [12.4, 14.6] | 13.2 / 13.8 | 13.5 [9.3, 24.7] | 12.5 [11.4, 13.5] | 12.6 / 12.4 | 11.9 [8.2, 21.8] |
+| c_short | 21.8 [19.2, 24.5] | 20.3 / 23.2 | 14.4 [9.9, 26.2] | 15.4 [12.2, 18.5] | 13.1 / 17.3 | 12.2 [8.4, 22.3] |
+| c_hang | 12.8 [11.1, 14.4] | 12.4 / 13.2 | 8.1 [5.6, 14.8] | 5.7 [4.9, 6.5] | 5.4 / 6.1 | 6.6 [4.6, 12.1] |
+| c_cmd | 15.5 [13.9, 16.9] | 14.5 / 16.4 | 9.1 [6.3, 16.6] | 7.9 [6.3, 9.2] | 7.7 / 8.1 | 4.9 [3.3, 8.9] |
+| d | 20.3 [18.3, 22.3] | 20.0 / 20.6 | 17.1 [11.5, 32.7] | 23.8 [21.2, 26.4] | 23.4 / 24.2 | 26.2 [17.7, 50.2] |
+| e | 22.1 [19.5, 24.4] | 22.4 / 21.8 | 18.6 [12.5, 35.6] | 19.9 [17.6, 22.0] | 21.1 / 18.6 | 27.0 [18.2, 51.7] |
+| f | 28.2 [25.9, 30.6] | 29.9 / 26.5 | 34.9 [23.6, 66.9] | 29.1 [24.7, 33.7] | 28.7 / 29.4 | 20.5 [13.8, 39.2] |
+| neighbour pitch, m | 0.920 [0.916, 0.923] | 0.924 / 0.916 | 0.930 (0.924-0.942, n 3) | | | |
+
+Smallest margins to the field interval, 60 walls: c_cmd cross 1.0, c_cmd along 1.1, c_hang cross
+1.1, e cross 1.7, c_hang along 2.0 mm; c_short along 4.4, c_short cross 6.9. In block s10 alone c_cmd
+along is 0.2 mm inside and e cross 0.4. Pitch 0.920 is 6 mm above the band's lower edge, true pitch
+0.915. Failures 10 of 177 placements (all stroke early), 50 of 60 walls complete. Store plan c_short
+cross c0_b0 19.5, c1_b0 29.0 mm RMS (v5b 54.9, 50.5). Grasp offsets per block, sd mm: first pass
+radial 14.5 / 14.3, tangential 29.3 / 33.4; first - lift tangential 20.6 / 19.8 (field 37.3).
+
+Hysteresis, measured on the 11-18 field with the deployed Psi (steps +13.65 / -6.86 sp). Slew stops
+(`hydraulics/cache`, set velocity after Psi, encoder velocity): of 19 stops in -q1, 17 kept moving
+until sp changed sign, 8 of them with sp at the -6.86 step, below the -q1 edge 12.9, for 0.3-1.8 s;
+2 closed at sp 7.1 and 7.5. Over all 11-18 runs, 16 such spans: 1.0 s (0.4-4.3), moving throughout
+at 6.2 mrad/s, 8.0 mrad. So the latch to the sign change is real in -q1. In +q1 all 32 stops ran to
+the sign change, but the +13.65 step sits 0.8 sp under the edge, so they carry no closing edge. A
+closing edge read off the field alone is bounded by the step and biased by the 0.2 s sp -> v delay,
+so the value comes from the replays: travel over the spans where sp sits in the step region after a
+move, crane vs open-loop replay, 24 segments (place + transfer), creep at its mean (0.24, for
++1 / -7 0.29):
+
+| spans, travel sum mrad | crane | hysteresis 0 | 4 | 8 | +1 / -7 |
+|---|---|---|---|---|---|
+| +q1, n 7, sp 13.8, 0.7 s | 49.2 | 45.2 | 61.7 | 80.1 | 49.4 |
+| -q1, n 6, sp 7.3, 0.9 s | 51.0 | 25.6 | 32.2 | 55.3 | 48.6 |
+
+Interpolated: +1.0 and -7.3 sp; per span median +1.3 (n 7) and -6 (n 5 of 6).
+The campaign ramps' 8 is too large in +q1. At 5-10 sp/s the 0.2 s delay alone can widen a ramp's
+rising - falling gap by 2-4 sp. 11-16 ran Psi 1116 (steps 1-3 sp): no step region to read.
+Opening from rest, 11-18, sp at t - 0.2 s: +q1 13.8 (IQR 13.7-15.1, n 42), -q1 9.5 (IQR 7.1-17.4,
+n 14) against the H edges 14.5 / 12.9; part of the -q1 hold may be a lower -q1 edge, which the
+spans cannot tell apart from hysteresis.
+
+Changelog v5b -> v5c: `--chain-hyst` takes `S` or `S+,S-` and the slew defaults are +1 / -7 sp
+(were 8 / 8; v5b: `--chain-hyst` with `chain_hyst` [8, 8] in `--act-params`). Creep refit under
+it, all 12 N(0.24, 0.51) -> N(0.29, 0.47). Replay at the creep's mean (train 8 / held out 3): entry b +1.1 (abs
+3.7), load-off +1.7 / +10.4, stroke +1.5 mrad, close to v4 (+1.2, 3.7, +1.1 / +9.4, +1.6). The +8
+of v5b gave the better entry b (abs 1.6), but its +q1 step-region travel is 63 % above the crane's.
+
+### v5b 2026-12-17: not passed, 14 of 15 rows (c_short cross)
 
     ./gate.py ~/cbs_replay_1118/gate/g5b/h8_o1_r05_t25_g15_k24_51/wall*.csv  # runs: r363/cal5b.sh CFG
 
