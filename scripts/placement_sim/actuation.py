@@ -28,7 +28,7 @@ u = 0+ set to S x the edge of the valve simulated, i.e. x the deadband scale), `
 via `--act-params` `chain_gain`. Dynamic elements (`records/analysis_2026-11-18/friction/`), off
 unless given, value = scale:
 `--chain-hyst`: spool edge hysteresis; with |sp| falling H reads up to `chain_hyst` further open,
-reset when sp changes sign.
+reset when sp changes sign; `S` or per direction `S+,S-`.
 `--chain-floor`: flow at the spool edge the static bins miss (stuck column there reads v = 0):
 H >= v from sp up; boom lowering delivers ~3.5 mrad/s at any opening.
 `--chain-band`: Coulomb band x oil compliance = lost motion. The H flow first compresses oil
@@ -113,7 +113,7 @@ CHAIN = {
     "chain_gain": {**{a: (1.0, 1.0) for a in AXES}, "ka": (1.05, 1.05)},  # (+, -) x H
     "chain_dead_time_s": {"sw": 0.10, "ha": 0.05, "ka": 0.0, "sa": 0.12, "ro": 0.09},  # on sp
     "chain_lag_s": {"sw": 0.10, "ha": 0.15, "ka": 0.10, "sa": 0.06, "ro": 0.15},  # after H
-    "chain_hyst": {"sw": 8.0},  # sp x1e3, falling vs rising; friction/ramp_edge median, 4-13
+    "chain_hyst": {"sw": (1.0, 7.0)},  # sp x1e3 (+, -), falling vs rising; 11-18 step-region travel
     # (+, -) (sp, v) x1e3; slew - (6.5, 1.5), the -theta1 build-up flow, drifts the replay
     "chain_floor": {"ha": (None, (0.0, 3.5))},
     "chain_band": {"sw": (1654.0, 1183.0), "sa": (10330.0, 10330.0)},  # N m (N) to move +, -
@@ -153,9 +153,10 @@ def add_arguments(parser) -> None:
     group.add_argument("--chain-deadband", type=_sides, default=(1.0, 1.0), metavar="S[,S-]",
                        help="H deadband edges x S, per direction +,-")
     group.add_argument("--chain-compliance", type=float, default=1.0, metavar="SCALE")
-    for name, what in (("hyst", "spool edge hysteresis"), ("floor", "edge flow"),
-                       ("band", "Coulomb band"), ("backlash", "rotator play"),
-                       ("creep", "slew creep while the boom lowers")):
+    group.add_argument("--chain-hyst", type=_sides, nargs="?", const=(1.0, 1.0), default=None,
+                       metavar="S[,S-]", help="spool edge hysteresis, per direction +,-")
+    for name, what in (("floor", "edge flow"), ("band", "Coulomb band"),
+                       ("backlash", "rotator play"), ("creep", "slew creep while the boom lowers")):
         group.add_argument(f"--chain-{name}", type=float, nargs="?", const=1.0, default=None,
                            metavar="SCALE", help=what)
 
@@ -340,8 +341,8 @@ class Chain:
         self.db = pair(options.chain_deadband)
         if not ((0.0 <= self.db) & (self.db < 2.0)).all():
             raise SystemExit("--chain-deadband: 0 <= scale < 2")
-        self.hyst = np.array([0.0 if on["hyst"] is None else 1e-3 * on["hyst"]
-                              * p["chain_hyst"].get(a, 0.0) for a in AXES])
+        self.hyst = np.array([np.zeros(2) if on["hyst"] is None else 1e-3 * np.multiply(
+            on["hyst"], p["chain_hyst"].get(a, 0.0)) for a in AXES])  # (+, -)
         self.lost = np.zeros((n, 2))  # travel taken up before the joint moves, +, -
         self.relax = np.zeros(n)  # 1/s
         for i, a in enumerate(AXES):
@@ -440,7 +441,7 @@ class Chain:
         self.side = np.sign(sp)
         for i in range(len(AXES)):
             mag = abs(sp[i])
-            self.reach[i] = min(max(self.reach[i], mag), mag + self.hyst[i])
+            self.reach[i] = min(max(self.reach[i], mag), mag + self.hyst[i, int(sp[i] < 0)])
             target[i] = self.H(i, sp[i], self.reach[i])
         self.v += self.alpha * (target - self.v)
         out = self.v.copy()
