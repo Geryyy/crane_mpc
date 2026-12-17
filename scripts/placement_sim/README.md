@@ -363,8 +363,8 @@ v6 (`studies_v6/<model>/`): the 11-18 gate does not pin the lever effects (v4 an
 yet no lost motion +19 vs +2 points), so each lever runs on every model of the sub-models the gate
 barely tests that passes both gates: slew hysteresis 4 / +1-7 / 8 sp x jaw occlusion on / off,
 creep refit per hysteresis on the 11-18 train 8 (`creep_fit.py`), bias as v4. 11-16 gate
-(`run_wall.py --day 1116`, starts from `segments_1116.py`): 11-16 Psi and +q1 edge 9.2 sp
-(`hydraulics_H/H_static.csv`, 11-16; -q1 as 11-18), a test of the 11-18 fit, not a fit target.
+(`run_wall.py --day 1116`, starts from `segments_1116.py`): 11-16 Psi and valve edges +9.2 / -7.2 sp
+(`hydraulics_H/H_static.csv`, 11-16), a test of the 11-18 fit, not a fit target.
 No best-of selection. v5 (`studies_v5`): base = gate v5c; best of A/B picked by wall success
 gave step_db0_cmp0 / angle0, both within the noise (+2 points), dropped.
 Base = gate v4 (results `~/cbs_replay_1118/studies_v4`; v3 `studies_v3`, v2 `studies/`); A/B/C

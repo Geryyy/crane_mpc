@@ -30,8 +30,8 @@ ROOT = (
     Path.home() / "cbs_replay_1118" / "studies_v6"
 )  # v5: studies_v5 (gate v5c), v4: studies_v4
 REV = (
-    Path.home() / "cbs_study" / "r363" / "REV"
-)  # sync_remote.sh; absent: git describe here
+    HERE.parents[5] / "REV"
+)  # sync_remote.sh, beside the tree; absent: git describe here
 WORLD = [
     "--perception",
     "perception",
@@ -74,8 +74,8 @@ DAY_1116 = [
     "--chain-psi",
     "1116",
     "--chain-deadband",
-    "0.63,1",
-]  # +q1 edge 9.2 / 14.5 sp, H_static.csv 11-16
+    "0.63,0.56",
+]  # edges +9.2 / 14.5, -7.2 / 12.9 sp, H_static.csv 11-16
 CLOUD = (
     "noise",
     "sampling",

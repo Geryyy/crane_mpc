@@ -1,9 +1,9 @@
 #!/bin/bash
-# sync_remote.sh: rsync placement_sim to the cds-ebc copy, then write REV. REV: placement_sim's git
-# describe; each repo the copy uses but this does not sync: the commit whose tracked files it holds
-# unchanged (HEAD or the one the last REV named), else unsynced
+# sync_remote.sh [TREE]: rsync placement_sim to the cds-ebc copy ~/cbs_study/TREE (r363), then write
+# TREE/REV. REV: placement_sim's git describe; each repo the copy uses but this does not sync: the
+# commit whose tracked files it holds unchanged (HEAD or the one the last REV named), else unsynced
 set -eu
-H=geraldebmer@100.101.15.36; D=cbs_study/r363; W=$D/ws/src/concrete_block_stack
+H=geraldebmer@100.101.15.36; D=cbs_study/${1:-r363}; W=$D/ws/src/concrete_block_stack
 S=$(cd "$(dirname "$0")/../../.." && pwd); E="ssh -o BatchMode=yes"; T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 $E "${H}" "cat $D/REV 2>/dev/null" > "$T/old" || true
