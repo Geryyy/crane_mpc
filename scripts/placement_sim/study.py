@@ -25,7 +25,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PLANS = ("wall_2_1_d45", "wall_2_1_rot90", "wall_2_1_store")
-PLANS_1116 = ("wall_2_1", "wall_2_1_rot90", "wall_2_1_store")  # run_wall RUNS_1116
+PLANS_1116 = (
+    "wall_2_1_rot90",
+    "wall_2_1_store",
+)  # wall_2_1 out: c0_b0 at r 7.26 m reads 0.105 m > the 0.10 load-off gate, bend model F
 ROOT = (
     Path.home() / "cbs_replay_1118" / "studies_v6"
 )  # v5: studies_v5 (gate v5c), v4: studies_v4

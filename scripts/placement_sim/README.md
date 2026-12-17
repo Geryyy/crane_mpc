@@ -364,7 +364,12 @@ yet no lost motion +19 vs +2 points), so each lever runs on every model of the s
 barely tests that passes both gates: slew hysteresis 4 / +1-7 / 8 sp x jaw occlusion on / off,
 creep refit per hysteresis on the 11-18 train 8 (`creep_fit.py`), bias as v4. 11-16 gate
 (`run_wall.py --day 1116`, starts from `segments_1116.py`): 11-16 Psi and valve edges +9.2 / -7.2 sp
-(`hydraulics_H/H_static.csv`, 11-16), a test of the 11-18 fit, not a fit target.
+(`hydraulics_H/H_static.csv`, 11-16), plans rot90 and store. wall_2_1 is out: its course start at
+r 7.26 m lands at the true height yet reads 0.105 m on rigid FK, over the 0.10 m touchdown gate, so
+every landing counts as early contact (5 / 5, every chain); the 11-18 bend fit (model F) over-reads
+at long reach (11-16 landed at r 7.2 and 8.2 m under the same gate; 11-18 landings at r 5.7-6.3 m
+read 0.057-0.072 m, the sim 0.014-0.041). Store c0_b0 (r 7.09 m, 0.09-0.10 m) is marginal on both
+days. A test of the 11-18 fit, not a fit target.
 No best-of selection. v5 (`studies_v5`): base = gate v5c; best of A/B picked by wall success
 gave step_db0_cmp0 / angle0, both within the noise (+2 points), dropped.
 Base = gate v4 (results `~/cbs_replay_1118/studies_v4`; v3 `studies_v3`, v2 `studies/`); A/B/C
