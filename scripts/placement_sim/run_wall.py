@@ -105,6 +105,12 @@ def arguments(argv):
         "--grasp-shift-sd", type=float, default=0.0, help="m, block xy in hand"
     )
     parser.add_argument(
+        "--grasp-tilt-sd",
+        type=float,
+        default=0.0,
+        help="rad, block tilt in hand about the jaw axis",
+    )
+    parser.add_argument(
         "--release-shift",
         type=float,
         default=0.0,
@@ -207,6 +213,7 @@ def main(argv=None) -> int:
     moves = Moves(options)
     seq = Sequence(world, moves, options)
     started, rows, placed, previous = time.perf_counter(), [], {}, None
+    tilt_rng = np.random.default_rng([options.seed, 363])  # own stream: other draws stay paired
     for item, block in zip(items, blocks):
         slot = item["id"]
         if options.plan_targets or options.absolute_placement:
@@ -229,6 +236,7 @@ def main(argv=None) -> int:
             if options.grasp_yaw_sd
             else options.grasp_yaw_mean,
             shift,
+            tilt_rng.normal(0.0, options.grasp_tilt_sd),
         )
         first = len(world.log)
         ev = seq.place(block, T, yaw, A)

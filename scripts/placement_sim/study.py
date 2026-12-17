@@ -7,10 +7,10 @@ Improvement studies on the placement sim (issue 363 step 8): 3 field wall plans 
     ./study.py C --best-act step_db0 --best-perc tip_ideal    # 'best of A/B' named explicitly
     ./study.py --list
 
-Base = gate v4 (gate/g4/cal4.sh r05_t25_s00): the deployed cell of A, B and C is that run.
-A cell adds
+Base = gate v5 (gate/g5/cal5.sh CFG): the deployed cell of A, B and C is that run. A cell adds
 or replaces flags. Results: <root>/<study>/<cell>/<plan>_s<seed>.{csv,log}; a csv present = done
-(resumable), flags.txt pins the cell's config and a mismatch stops the run.
+(resumable), flags.txt and REV (sync_remote.sh) pin the cell's config and code, a mismatch stops
+the run.
 """
 
 import argparse
@@ -21,11 +21,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PLANS = ("wall_2_1_d45", "wall_2_1_rot90", "wall_2_1_store")
-ROOT = Path.home() / "cbs_replay_1118" / "studies_v4"  # v3: studies_v3/, v2: studies/
+ROOT = Path.home() / "cbs_replay_1118" / "studies_v5"  # v4: studies_v4/, v3: studies_v3/
+REV = Path.home() / "cbs_study" / "r363" / "REV"  # sync_remote.sh; absent: git describe here
 WORLD = ["--perception", "perception", "--elastic", "elastic", "--grasp-yaw-mean", "-0.02",
-         "--grasp-yaw-sd", "0.0265", "--grasp-shift-sd", "0", "--in-hand-bias", "1"]
+         "--grasp-yaw-sd", "0.0265", "--grasp-shift-sd", "0", "--grasp-tilt-sd", "0.015",
+         "--in-hand-bias", "1", "--jaw-occlusion"]
 EMPIRICAL = ["--act-map", "--act-delay", "--act-stick"]  # boom, arm, telescope, rotator
-CHAIN = ["--act-chain", "--chain-axes", "sw", "--chain-band", "--chain-creep",
+CHAIN = ["--act-chain", "--chain-axes", "sw", "--chain-band", "--chain-hyst", "--chain-creep",
          "--act-params", '{"chain_creep": {"sw": [0.0003, 0.00047]}}']  # slew; creep all 12
 CLOUD = ("noise", "sampling", "distortion", "merge")  # point-cloud sources, 'noise' below
 OFF = CLOUD + ("angle_scale", "mount", "encoder_scale", "direction", "fk_chain")
@@ -44,6 +46,10 @@ ACT = {  # slew chain knobs; boom..rotator stay empirical
         "--chain-psi-step", "1.0", "--chain-deadband", "0", "--chain-compliance", "0"],
     "psi1116": ["--chain-psi", "1116"],  # sanity: 11-16 c_s 46 / 35 mm
 }
+for k, s in (("075", "0.75"), ("125", "1.25"), ("15", "1.5")):  # edge drift, +q1 9 -> 15 11-16/18
+    for d, pair in (("p", f"{s},1"), ("m", f"1,{s}")):  # one direction, +q1 / -q1
+        ACT[f"db{k}{d}"] = ["--chain-deadband", pair]  # deployed Psi
+        ACT[f"step_db{k}{d}"] = ["--chain-psi-step", "1.0", "--chain-deadband", pair]
 
 
 def scales(**s):
@@ -123,6 +129,9 @@ def main(argv=None) -> int:
     o = parser.parse_args(argv)
     studies = [o.study] if o.study else "ABCD"
     jobs = []
+    rev = REV.read_text() if REV.exists() else subprocess.run(
+        ["git", "-C", str(HERE), "describe", "--always", "--dirty"], capture_output=True,
+        text=True).stdout
     for study in studies:
         table = cells(study, o.best_act, o.best_perc)
         names = o.cells.split(",") if o.cells else list(table)
@@ -135,11 +144,11 @@ def main(argv=None) -> int:
                 continue
             d = o.root / study / name
             d.mkdir(parents=True, exist_ok=True)
-            pin, text = d / "flags.txt", " ".join(cell_flags) + "\n"
-            if pin.exists() and pin.read_text() != text:
-                raise SystemExit(f"{d}: flags changed since the first run, move the cell away\n"
-                                 f"  was {pin.read_text()}  now {text}")
-            pin.write_text(text)
+            for pin, text in ((d / "flags.txt", " ".join(cell_flags) + "\n"), (d / "REV", rev)):
+                if pin.exists() and pin.read_text() != text:
+                    raise SystemExit(f"{d}: {pin.name} changed since the first run, move the cell "
+                                     f"away\n  was {pin.read_text()}  now {text}")
+                pin.write_text(text)
             for plan in o.plans.split(","):
                 for seed in range(o.seed0, o.seed0 + o.seeds):
                     out = d / f"{plan}_s{seed}.csv"

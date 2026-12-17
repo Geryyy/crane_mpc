@@ -273,14 +273,15 @@ class World:
         self.where[block_id] = "placed"
         self.plant.forward()
 
-    def attach(self, block_id, q, yaw_in_hand=0.0, shift=(0.0, 0.0)):
+    def attach(self, block_id, q, yaw_in_hand=0.0, shift=(0.0, 0.0), tilt=0.0):
         """Crane to `q` (canonical eight), block hanging in the jaws, both at rest."""
         m = self.model
         self.carried, self.where[block_id] = block_id, "hand"
         self.hand_pos = np.r_[shift, self.hand_pos[2]]
         m.body_pos[self.hand] = self.hand_pos
         c, s = np.cos(yaw_in_hand / 2), np.sin(yaw_in_hand / 2)
-        m.body_quat[self.hand] = (0.0, c, -s, 0.0)  # Rx(pi) then yaw about block z
+        ct, st = np.cos(tilt / 2), np.sin(tilt / 2)
+        m.body_quat[self.hand] = (s * st, c * ct, -s * ct, c * st)  # Rx(pi), yaw, tilt about jaw y
         self.hand_geoms = self.hand_sets[self.recessed[self.ids.index(block_id)]]
         m.geom_contype[self.hand_geoms] = m.geom_conaffinity[self.hand_geoms] = 1
         with self._kept():  # mj_setConst rewrites qpos with qpos0
@@ -293,15 +294,16 @@ class World:
         self.payload = self.load = MASS
         self._seed(q)
         if getattr(self.options, "jaw_occlusion", False):
-            self.occluder = self.perception.Occluder(self._jaws())
+            self.occluder = self.perception.Occluder(self._jaws((0.0, c, -s, 0.0)))
 
-    def _jaws(self):
-        """The gripper's visual meshes (rails at the plant's q8) in the hand frame as gripped:
-        they ride on the block, elastic offset and all."""
+    def _jaws(self, quat):
+        """The gripper's visual meshes (rails at the plant's q8) in the hand frame as gripped,
+        hand at `quat` in the mount (no tilt: perception's box is level): they ride on the block,
+        elastic offset and all."""
         m, d, mj = self.model, self.data, self.mj
         Rm, pm = d.xmat[self.mount].reshape(3, 3), d.xpos[self.mount]
         Rh = np.empty(9)
-        mj.mju_quat2Mat(Rh, m.body_quat[self.hand])
+        mj.mju_quat2Mat(Rh, np.asarray(quat, float))
         parts = []
         for g in self.jaw_geoms:
             k = m.geom_dataid[g]
