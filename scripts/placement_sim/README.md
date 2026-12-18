@@ -376,8 +376,9 @@ h8_o1 13 / 15 (c_short 29 / 34 mm vs field <= 26 / 22), h17_o0 as h17_o1; occlus
 11-16 (rot90 + store): no hysteresis reproduces c_short; h17_o1 at 40 walls 26.5 [24.5, 28.4] /
 21.8 [16.8, 26.7] mm vs field 46 [33, 76] / 35 [25, 58] (h8 17 / 22, h4 21 / 7 at 10 walls), signed
 along mean +1 mm vs field +31 mm: an 11-16 along source the model lacks; 9 / 14 rows pass. Lever set
-on h17 only (h17_o1 A, B, C, D; h17_o0 A/deployed and C), seeds 20-39, from tree r363_v6 (98c005c
-on, tip commit 8c02b7d included: 11-18 deployed triplet identical on every column it shares).
+on h17 only (h17_o1 A, B, C, D; h17_o0 A/deployed and C), seeds 20-39: A, B, D from tree r363_v6
+(20417be), C from r363_v6c (a5f72b7, tip fix da1c33d); the 11-18 deployed triplet is identical on
+both trees and on ae7c009. Statistics: `paper_aic/data/studies/extract.py` -> `stats_v6.csv`.
 No best-of selection. v5 (`studies_v5`): base = gate v5c; best of A/B picked by wall success
 gave step_db0_cmp0 / angle0, both within the noise (+2 points), dropped.
 Base = gate v4 (results `~/cbs_replay_1118/studies_v4`; v3 `studies_v3`, v2 `studies/`); A/B/C
