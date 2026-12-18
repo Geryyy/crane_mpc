@@ -398,6 +398,22 @@ the radial/tangential frame); one observing in-air scan for the budget terms onl
 deterministic per seed since v5b (one stream per source): 300 rerun walls of v5 and the deployed cell
 against gate v5c repeat bit for bit; before v5b (daa37a1) runs of one seed differed.
 
+v7 (`studies_v7/<variant>/h17_o1/`, tree r363_absdiag, 5265a0f): the sim placed absolutely 78 %
+true while the field counterfactual gives 0 / 8, because the sim's pickup offset moved little before
+the first in-air pass. `--pickup-shift motion|scan` injects the missing change per grasp, radial /
+tangential N(0, 31) / N(+27, 29) mm: field first_air - pickup (grasp_offset/offsets.csv, n 26:
+tangential +29 on both days, within-day sd 36 / 45; radial mean +16 / -29 by day, not injected) less
+the sim's own -13 +- 19 / +3 +- 33, which already holds the in-hand bias's 25 mm tangential. scan:
+the pickup reading is off, the block stays; motion: the block moves in the jaws before the approach.
+Gate 18 Nov 15 / 15 in both (scan = v6 bit for bit). Grasp offsets, not gated: motion puts the
+first-pass sd at 35 / 51 mm against the field's 9 [6, 17] / 25 [17, 46], scan stays inside, so the
+field favours scan. Field-style counterfactual inside the sim (`paper_aic/data/studies/cf/`):
+absolute 70 % -> 34 % in both (field 0 / 8), absplace_column lidar 72 -> 25 %. Under motion the tip
+cells lose 16-18 points: the tip reads the block in the jaws on the FK prior and misses the move.
+run_wall csvs carry f_seat / yaw_seat: the true error against the true start block + plan offset,
+what the block seats on; `extract.py` scores 'true' on it (v6 relative targets were scored against
+the target built from the start block's refine, 61 instead of 73 % for deployed).
+
 Study A edge drift (v5, not run yet): `db{075,125,15}{p,m}` scale the +q1 (`p`) or -q1 (`m`) edge
 alone, deployed Psi (11-16 -> 11-18 the +q1 edge moved 9 -> 15); `step_db...` the same with Psi
 re-matched to the drifted edge.
