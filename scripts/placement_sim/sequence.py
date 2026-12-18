@@ -9,6 +9,8 @@ the measured pose -> set-down stroke until load-off (one re-entry after a high s
 release -> empty lift -> lidar refine. Every move ends on the settle gate. A failed place
 ends the wall (no retry from the transfer). K0 throughout; targets are block centres.
 `--day 1116`: no re-fly (run_wall adds that tree's tilt leg to the approach).
+`--pickup-shift`: the field's pickup -> first in-air pass offset change the sim lacks, per grasp;
+`scan` biases the pickup reading, `motion` moves the block in the jaws before the approach.
 """
 
 import numpy as np
@@ -23,6 +25,9 @@ LIFT_SD = 3.0  # subtree_lift: slow_down x3
 TD_SCALE = 4.4  # stroke slow_down, SubTreePlaceFinish
 JAWS_S = 1.9  # s, q9 0.15 m at 0.10 m/s, 0.25 m/s^2
 IN_HAND_SD = np.array([0.005, 0.025])  # m, radial / tangential, per grasp
+# grasp_offset/offsets.csv first_air - pickup, n 26, less the sim's own (v6 -13 +- 19 / +3 +- 33)
+PICKUP_SHIFT_MEAN = np.array([0.0, 0.027])  # m; tan field +29; radial mean flips sign by day
+PICKUP_SHIFT_SD = np.array([0.031, 0.029])  # m; field within-day sd 36 / 45 in quadrature
 
 
 class PlaceFailed(Exception):
@@ -30,8 +35,8 @@ class PlaceFailed(Exception):
 
 
 class Sequence:
-    def __init__(self, world, moves, options):
-        self.w, self.mv, self.o = world, moves, options
+    def __init__(self, world, moves, options, rng=None):
+        self.w, self.mv, self.o, self.rng = world, moves, options, rng
         self.sd = options.slow_down
 
     # --- primitives --------------------------------------------------------
@@ -153,6 +158,8 @@ class Sequence:
             if np.any(self.o.in_hand_bias)
             else np.zeros(2)
         )
+        mode = getattr(self.o, "pickup_shift", None)
+        self.shift = self.rng.normal(PICKUP_SHIFT_MEAN, PICKUP_SHIFT_SD) if mode else np.zeros(2)
         ev = self.ev = {
             "block": block,
             "phases": [],
@@ -168,6 +175,8 @@ class Sequence:
             "status": "ok",
             "t0": self.w.t,
         }
+        if mode:
+            ev["pickup_shift"] = self.shift
         try:
             self._place()
         except PlaceFailed as why:
@@ -184,6 +193,7 @@ class Sequence:
         self.execute(self.mv.a2b(w.q, w.plant.dq[[4, 5]], a2b, self.tool_yaw))
         self.settle(0.05, 2.7)
         self.phase("approach")
+        self.move_in_jaws(A)
         off = np.zeros(2)
         z_wp = T[2] + 0.75
         if self.o.absolute_placement:
@@ -241,9 +251,17 @@ class Sequence:
         """
         meas = self.measure(self.block, 2.7, ground=True)
         tcp = self.w.fk_tcp()[0][:2]
-        self.ev["g_pick"] = g = radial(tcp) @ (meas[:2] - tcp)
+        g = radial(tcp) @ (meas[:2] - tcp)
         self.ev["g_lift"] = g + self.bias
+        if getattr(self.o, "pickup_shift", None) == "scan":
+            g = g - self.shift
+        self.ev["g_pick"] = g
         return g
+
+    def move_in_jaws(self, A):
+        """`--pickup-shift motion`: the block moves by the per-grasp shift (rad/tan at A)."""
+        if getattr(self.o, "pickup_shift", None) == "motion":
+            self.w.shift_in_jaws(radial(A).T @ self.shift)
 
     def entry(self):
         """SubTreePlaceEntry; returns a load-off state if a descent met something."""
@@ -351,7 +369,7 @@ def budget(ev, log, T, yaw_t, A, u):
         for k in ("n_pass", "n_refly", "n_entries", "n_rel", "n_abs", "early", "settle_timeouts")
     }
     out["early_contacts"] = out.pop("early")
-    for k in ("g_pick", "g_lift"):
+    for k in ("g_pick", "g_lift", "pickup_shift"):
         if k in ev:
             out[f"{k}_radial_mm"], out[f"{k}_tangential_mm"] = 1e3 * ev[k]
     if ev["passes"]:  # field first_air: lidar - FK TCP at the first in-air pass

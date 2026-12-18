@@ -296,6 +296,13 @@ class World:
         if getattr(self.options, "jaw_occlusion", False):
             self.occluder = self.perception.Occluder(self._jaws((0.0, c, -s, 0.0)))
 
+    def shift_in_jaws(self, d):
+        """Move the carried block by d (K0 xy) in the jaws, as the mount stands now."""
+        Rm = self.data.xmat[self.mount].reshape(3, 3)
+        self.hand_pos = self.hand_pos + Rm.T @ np.r_[d, 0.0]
+        self.model.body_pos[self.hand] = self.hand_pos + Rm.T @ self.offset
+        self.plant.forward()
+
     def _jaws(self, quat):
         """The gripper's visual meshes (rails at the plant's q8) in the hand frame as gripped,
         hand at `quat` in the mount (no tilt: perception's box is level): they ride on the block,

@@ -252,6 +252,7 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--extra", default="", help="flags added to every cell")
     parser.add_argument(
         "--list", action="store_true", help="print cells and flags, run nothing"
     )
@@ -279,7 +280,7 @@ def main(argv=None) -> int:
             for name in o.cells.split(",") if o.cells else LEVERS[study]:
                 if name not in table:
                     raise SystemExit(f"{study}: no cell {name}; cells {list(table)}")
-                cell_flags = flags(model, *table[name])
+                cell_flags = flags(model, *table[name]) + o.extra.split()
                 if o.list or not o.study:
                     print(f"{model}/{study}/{name}: {' '.join(cell_flags)}")
                     continue

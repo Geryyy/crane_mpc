@@ -155,6 +155,12 @@ def arguments(argv):
         "--plan-targets", action="store_true", help="every target from the plan"
     )
     parser.add_argument(
+        "--pickup-shift",
+        choices=("motion", "scan"),
+        help="field pickup -> first in-air pass offset change (sequence.PICKUP_SHIFT_*): "
+        "the block moves in the jaws, or the pickup reading is biased",
+    )
+    parser.add_argument(
         "--absolute-placement",
         action="store_true",
         help="plan targets, no in-air loop: FK + pickup grasp offset (radial/tangential)",
@@ -216,7 +222,7 @@ def main(argv=None) -> int:
     options, (perception, elastic) = arguments(argv)
     rng = {
         k: actuation.stream(options.seed, k)
-        for k in ("perception", "shift", "yaw", "tilt", "bias")
+        for k in ("perception", "shift", "yaw", "tilt", "bias", "pickup")
     }
     if hasattr(perception, "configure"):
         scales = {
@@ -243,11 +249,12 @@ def main(argv=None) -> int:
     ]
     world = W.World(options, blocks, recessed, perception, elastic, rng["bias"])
     moves = Moves(options)
-    seq = Sequence(world, moves, options)
+    seq = Sequence(world, moves, options, rng["pickup"])
     started, rows, placed, previous = time.perf_counter(), [], {}, None
+    true_placed = {}  # slot -> (plan item, true world pose): what a block really seats on
     slots, refined = [it["id"] for it in items], {}  # refined: K0 refine pose per slot
     for item, block in zip(items, blocks):
-        slot = item["id"]
+        slot, plan_item = item["id"], item
         if options.plan_targets or options.absolute_placement:
             item = {
                 "absolute_position": item.get("fallback_absolute_position"),
@@ -290,7 +297,14 @@ def main(argv=None) -> int:
         if "refine" in ev:
             R = refined[slot] = ev["refine"]
             placed[slot] = (item, (*W.to_world(R[:3]), W.wrap(R[3] - np.pi)))
-            row["truth"] = ev["truth"]
+            row["truth"] = truth = ev["truth"]
+            true_placed[slot] = (plan_item, (*W.to_world(truth[:3]), W.wrap(truth[3] - np.pi)))
+            if plan_item.get("relative_to_world_model", slot) in true_placed:
+                S_w, S_yaw, _, _ = targets(plan_item, None, true_placed)
+                seat = truth[:2] - W.to_k0(S_w)[:2]
+                row["f_seat_along_mm"] = 1e3 * float(seat @ u)
+                row["f_seat_cross_mm"] = 1e3 * float(seat @ np.array([-u[1], u[0]]))
+                row["yaw_seat_mrad"] = 1e3 * W.wrap(truth[3] - W.wrap(S_yaw + np.pi), np.pi)
             if slot == "c0_b1" and "c0_b0" in placed:
                 b0 = next(r for r in rows if r["slot"] == "c0_b0")
                 row["pitch_m"] = float((R[:2] - b0["refine"][:2]) @ u)
