@@ -205,7 +205,7 @@ def cells(study):
     if study == "E":
         return {k: (ACT[k], DAY_1116) for k in ACT}
     if study == "D":
-        return {"ideal": (None, PERC["off"])}
+        return {"ideal": (None, PERC["off"]), "act_ideal": (None, [])}  # act_ideal: C3 only, perception kept
     raise SystemExit(f"unknown study {study}")
 
 
