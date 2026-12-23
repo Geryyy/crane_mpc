@@ -371,7 +371,7 @@ def main(argv=None) -> int:
     parser.add_argument("--seeds", type=int, default=20)
     parser.add_argument("--seed0", type=int, default=0)
     parser.add_argument(
-        "--plans", default=",".join(PLANS), help="11-16 cells: PLANS_1116"
+        "--plans", help=f"default {','.join(PLANS)}; 11-16 cells {','.join(PLANS_1116)}"
     )
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--root", type=Path, default=ROOT)
@@ -425,7 +425,8 @@ def main(argv=None) -> int:
                             f"{d}: results without {pin.name}, move the cell away"
                         )
                     pin.write_text(text)
-                plans = PLANS_1116 if "--day" in cell_flags else o.plans.split(",")
+                day_plans = PLANS_1116 if "--day" in cell_flags else PLANS
+                plans = o.plans.split(",") if o.plans else day_plans
                 for seed in range(
                     o.seed0, o.seed0 + o.seeds
                 ):  # whole seed triplets first
