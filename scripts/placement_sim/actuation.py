@@ -40,6 +40,14 @@ drawn once per actuator build (= per placement in run_wall) from N(mean, sd), x 
 On the delivered command of whatever drives the slew (chain, --act-* layer or plain C3).
 `--act-axes`: the axes the --act-* layer drives; an axis neither it nor the chain drives is C3 as
 fitted, its dead time kept.
+`--chain-step-flow`: H at the Psi step level set to the flow measured there once the pressure has
+built up (`chain_step_flow`; slew +: 2.69 mrad/s, 18 Nov outside the set-downs). The pooled table
+holds a median over the build-up there, which the band then counts again.
+`--act-descent`: boom lowering with a block in the jaws (attribution/descent section 6), on the
+--act-* layer, in place of the load-blind map row; `observe_load` gives the carried share. Crawl
+(|u| < 10 mrad/s): in the air dq = 1.1 u - 5 mrad/s, the offset fading in over the first 2 mrad/s;
+landing (share < 0.8) dq = -2.2 mrad/s whatever the command. Above: x1.33 / x1.25. Plus a boom lag
+(both directions) that brings dead time + lag to the measured 0.40 s.
 """
 
 import argparse
@@ -50,6 +58,7 @@ import numpy as np
 import psi
 
 AXES = ("sw", "ha", "ka", "sa", "ro")
+HA = 1
 #: |u| rad/s (m/s telescope) at the static-map bin centres
 MAP_SPEED = (0.0035, 0.0075, 0.0125, 0.02, 0.0325, 0.05, 0.075, 0.11, 0.165, 0.25, 0.65)
 DEFAULTS = {
@@ -125,6 +134,18 @@ CHAIN = {
     "chain_backlash": {"ro": 0.01},  # rad, total
     "chain_creep": {"sw": (2.1e-4, 2.1e-4)},  # rad/s +theta1, (mean, sd over placements)
     "chain_p_A": {"ha": 160.0},  # bar, boom p_A when the segment has none
+    "chain_step_flow": {"sw": ((13.73, 2.69), None)},  # (+, -) (sp, v) x1e3; creep/field_rates.py
+}
+DESCENT = {  # boom lowering, block carried; rad/s; descent/profile_out.txt, gain_out.txt
+    "crawl": 0.010,  # |u| below: the two crawl laws
+    "slope": 1.1,
+    "offset": 0.005,
+    "fade": 0.002,  # |u| over which the offset comes in; not identified below the stroke's 2
+    "landing": (0.0022, 0.003),  # dq, |u| it is reached at
+    "share": 0.8,  # carried share below which the block is landing
+    "speed": (0.010, 0.020, 0.0325, 0.05, 0.075, 0.11),  # |u| -> gain; 0.11 up: the map's
+    "gain": (1.6, 1.33, 1.33, 1.25, 1.25, 1.10),
+    "lag_s": 0.2,  # after the 0.09 s dead time and C3: 0.40 s in all
 }
 DEFAULTS.update(CHAIN)
 EDGE_V = 0.002  # rad/s (m/s): H deadband edge = sp where H reaches this
@@ -152,6 +173,10 @@ def add_arguments(parser) -> None:
                        help="axes the chain drives, the rest the --act-* layer; default all")
     group.add_argument("--act-axes", default=None, metavar="AX,AX",
                        help="axes the --act-* layer drives; default all; others plain C3")
+    group.add_argument("--act-descent", action="store_true",
+                       help="boom lowering by carried load (two crawl regimes), boom lag")
+    group.add_argument("--chain-step-flow", action="store_true",
+                       help="H at the Psi step = the built-up flow measured there")
     group.add_argument("--chain-psi", choices=("1118", "1116"), default="1118")
     group.add_argument("--chain-psi-step", type=_sides, default=None, metavar="S[,S-]",
                        help="Psi step at u = 0+ = S x the scaled H edge; default deployed")
@@ -261,14 +286,29 @@ class Actuation:
         self.th_pos = s * np.array([p["breakaway_positive"].get(a) or 0.0 for a in AXES])
         self.th_neg = s * np.array([p["breakaway_negative"].get(a) or 0.0 for a in AXES])
         self.release = np.array([p["release"].get(a, nan) for a in AXES])
+        self.descent = getattr(options, "act_descent", False)
+        self.share = None  # carried share of the payload; None: jaws empty
         self.reset()
 
     def __getattr__(self, name):
         return getattr(self.inner, name)
 
+    def observe_load(self, share) -> None:
+        self.share = share
+
+    def lowering(self, u) -> float:
+        """Delivered boom velocity for u < 0 with a block in the jaws."""
+        d, s = DESCENT, -u
+        if s >= d["crawl"]:
+            return u * np.interp(s, d["speed"], d["gain"])
+        if self.share < d["share"]:
+            return -d["landing"][0] * min(1.0, s / d["landing"][1])
+        return d["slope"] * u - d["offset"] * min(1.0, s / d["fade"])
+
     def reset(self, tau=None, u=None) -> None:
         self.inner.reset(tau, u)
         u0 = np.zeros(len(AXES)) if u is None else np.asarray(u, float).reshape(len(AXES))
+        self.boom = u0[HA]  # lag state
         self.history = np.tile(u0, (int(self.n_delay.max()) + 1, 1))  # moving start = steady
         self.head = 0
         self.moving = np.where(self.sticks, np.sign(u0) * (np.abs(u0) >= self.release), 0.0)
@@ -309,7 +349,16 @@ class Actuation:
         return out
 
     def command(self, u) -> np.ndarray:
-        return self.stick(self.delay(self.shape(np.asarray(u, float).reshape(len(AXES)))))
+        u = np.asarray(u, float).reshape(len(AXES))
+        if not self.descent:
+            return self.stick(self.delay(self.shape(u)))
+        out = self.shape(u).copy()
+        if self.share is not None and u[HA] < 0.0:
+            out[HA] = self.lowering(u[HA])
+        out = self.delay(out)
+        self.boom += (1.0 - np.exp(-self.dt / DESCENT["lag_s"])) * (out[HA] - self.boom)
+        out[HA] = self.boom
+        return self.stick(out)
 
     def step(self, u, dq) -> np.ndarray:
         return self.inner.step(self.command(u), dq)
@@ -340,6 +389,9 @@ class Chain:
             for j, (s, g) in enumerate(zip("+-", p["chain_gain"][a])):
                 x = 1e-3 * np.array(p[f"{a}{s}"][0])
                 y = 1e-3 * options.act_chain * g * np.array(p[f"{a}{s}"][1])
+                at = (p["chain_step_flow"].get(a) or (None, None))[j]
+                if options.chain_step_flow and at is not None:
+                    y[np.argmin(np.abs(x - 1e-3 * at[0]))] = 1e-3 * options.act_chain * g * at[1]
                 at = (p["chain_floor"].get(a) or (None, None))[j]
                 if on["floor"] is not None and at is not None:
                     x, y = floor(x, y, 1e-3 * at[0], 1e-3 * on["floor"] * at[1])
@@ -473,6 +525,9 @@ class Hybrid:
 
     def observe(self, p_a) -> None:
         self.chain.observe(p_a)
+
+    def observe_load(self, share) -> None:
+        self.empirical.observe_load(share)
 
     def reset(self, tau=None, u=None) -> None:
         self.chain.reset(tau, u)

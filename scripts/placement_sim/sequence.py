@@ -10,7 +10,8 @@ release -> empty lift -> lidar refine. Every move ends on the settle gate. A fai
 ends the wall (no retry from the transfer). K0 throughout; targets are block centres.
 `--day 1116`: no re-fly (run_wall adds that tree's tilt leg to the approach).
 `--pickup-shift`: the field's pickup -> first in-air pass offset change the sim lacks, per grasp;
-`scan` biases the pickup reading, `motion` moves the block in the jaws before the approach.
+`scan` biases the pickup reading, `motion` moves the block in the jaws before the approach,
+`mixed` (18 Nov): radial misread, tangential motion.
 """
 
 import numpy as np
@@ -28,6 +29,7 @@ IN_HAND_SD = np.array([0.005, 0.025])  # m, radial / tangential, per grasp
 # grasp_offset/offsets.csv first_air - pickup, n 26, less the sim's own (v6 -13 +- 19 / +3 +- 33)
 PICKUP_SHIFT_MEAN = np.array([0.0, 0.027])  # m; tan field +29; radial mean flips sign by day
 PICKUP_SHIFT_SD = np.array([0.031, 0.029])  # m; field within-day sd 36 / 45 in quadrature
+PICKUP_MOVES = {"scan": (0, 0), "motion": (1, 1), "mixed": (0, 1)}  # radial, tangential in the jaws
 
 
 class PlaceFailed(Exception):
@@ -256,15 +258,17 @@ class Sequence:
         tcp = self.w.fk_tcp()[0][:2]
         g = radial(tcp) @ (meas[:2] - tcp)
         self.ev["g_lift"] = g + self.bias
-        if getattr(self.o, "pickup_shift", None) == "scan":
-            g = g - self.shift
+        mode = getattr(self.o, "pickup_shift", None)
+        if mode:
+            g = g - (1 - np.array(PICKUP_MOVES[mode])) * self.shift  # the misread part
         self.ev["g_pick"] = g
         return g
 
     def move_in_jaws(self, A):
-        """`--pickup-shift motion`: the block moves by the per-grasp shift (rad/tan at A)."""
-        if getattr(self.o, "pickup_shift", None) == "motion":
-            self.w.shift_in_jaws(radial(A).T @ self.shift)
+        """`--pickup-shift motion | mixed`: the block moves by its part of the shift (rad/tan at A)."""
+        moves = PICKUP_MOVES.get(getattr(self.o, "pickup_shift", None), (0, 0))
+        if any(moves):
+            self.w.shift_in_jaws(radial(A).T @ (moves * self.shift))
 
     def entry(self):
         """SubTreePlaceEntry; returns a load-off state if a descent met something."""

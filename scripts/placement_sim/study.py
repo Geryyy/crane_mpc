@@ -194,10 +194,18 @@ SOURCES = {  # source group -> parts -> flags that idealise it
         "tilt": ["--grasp-tilt-sd", "0"],
     },  # grasp yaw, tilt
 }
+TILT = ["--truck-roll", "-0.0201", "--truck-pitch", "0.0002"]  # 18 Nov, truck_pitch.txt
+VALVE = ["--chain-step-flow", *ACT["creep0"]]  # slew creep from the valve, injection off
+MECH = [*VALVE, "--act-descent", *TILT]
 ADDED = {  # S cells that add a source to deployed
-    "tilt": ["--truck-roll", "-0.0195"],  # 18 Nov static roll, field_forensics (b); pitch pending
+    "tilt": TILT,
     "hold18": ["--release-along", "0.018"],  # field mean pitch 0.930 m, sim 0.912
     "hold30": ["--release-along", "0.030"],  # field max pitch 0.942 m (run2)
+    "mcreep": VALVE,
+    "mdesc": ["--act-descent"],
+    "mech0": MECH,  # every mechanism, no hold-off
+    "mech": [*MECH, "--release-along", "0.019"],  # digital-twin candidate; hold-off as calibrated
+    "mech_psi1116": [*MECH, "--chain-psi", "1116"],  # no Psi step: no creep
 }
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],

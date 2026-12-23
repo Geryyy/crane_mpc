@@ -16,7 +16,7 @@ class Jaws:  # stub world: FK TCP at 4 m on K0 x, records a move in the jaws
         self.moved = d
 
 
-@pytest.mark.parametrize("mode", [None, "scan", "motion"])
+@pytest.mark.parametrize("mode", [None, "scan", "motion", "mixed"])
 def test_pickup_shift_is_the_pickup_to_place_offset_change(mode):
     seq = sequence.Sequence(
         Jaws(), None, SimpleNamespace(slow_down=1, pickup_shift=mode)

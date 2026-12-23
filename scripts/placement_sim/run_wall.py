@@ -182,14 +182,21 @@ def arguments(argv):
     )
     parser.add_argument(
         "--pickup-shift",
-        choices=("motion", "scan"),
+        choices=("motion", "scan", "mixed"),
         help="field pickup -> first in-air pass offset change (sequence.PICKUP_SHIFT_*): "
-        "the block moves in the jaws, or the pickup reading is biased",
+        "the block moves in the jaws, the pickup reading is biased, or radial misread and "
+        "tangential motion",
     )
     parser.add_argument(
         "--absolute-placement",
         action="store_true",
         help="plan targets, no in-air loop: FK + pickup grasp offset (radial/tangential)",
+    )
+    parser.add_argument(
+        "--trace",
+        action="store_true",
+        help="<out>.npz: per slot the log (world.LOG, float32) from the end of entry b on, "
+        "and t_stroke, t_lo, t_release, target, along",
     )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
@@ -281,6 +288,7 @@ def main(argv=None) -> int:
     started, rows, placed, previous = time.perf_counter(), [], {}, None
     true_placed = {}  # slot -> (plan item, true world pose): what a block really seats on
     slots, refined = [it["id"] for it in items], {}  # refined: K0 refine pose per slot
+    trace = {}
     for item, block in zip(items, blocks):
         slot, plan_item = item["id"], item
         if options.plan_targets or options.absolute_placement:
@@ -326,6 +334,11 @@ def main(argv=None) -> int:
             "target_z": T_w[2],
         }
         row.update(budget(ev, world.log[first:], T, yaw, A, u))
+        if options.trace and "t_lo" in ev and ev["steps"]:
+            log = np.asarray(world.log[first:])
+            trace[f"{slot}_log"] = log[log[:, 0] >= ev["steps"][-1]["t"]].astype(np.float32)
+            trace[f"{slot}_ev"] = np.r_[seq.cmds[-1][0], ev["t_lo"], ev.get("t_release", np.nan),
+                                        T, u]
         if "refine" in ev:
             R = refined[slot] = ev["refine"]
             placed[slot] = (item, (*W.to_world(R[:3]), W.wrap(R[3] - np.pi)))
@@ -369,6 +382,8 @@ def main(argv=None) -> int:
             {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()}
             for r in rows
         )
+    if options.trace:
+        np.savez_compressed(out.with_suffix(".npz"), **trace)
     print(f"-> {out}")
     return (
         0 if all(r["status"] == "ok" for r in rows) and len(rows) == len(items) else 1

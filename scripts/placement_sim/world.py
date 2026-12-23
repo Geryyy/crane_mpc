@@ -487,6 +487,8 @@ class World:
             dq[PLANNED],
             feedforward=chain.ff_scale * (dq_next - dq_ref) + eff_next,
         )
+        if getattr(self.options, "act_descent", False):
+            chain.actuator.observe_load(self.load / self.payload if self.payload else None)
         p.drive(chain.actuator, chain.psi.apply(u), h)
         self.t += h
         if abs(p.dq[0]) > 2e-3:
@@ -513,6 +515,7 @@ class World:
                 q_ref,
                 self.boom_effort(),
                 self.load,
+                u,
             ]
         )
         if self.watch is not None:
@@ -538,6 +541,7 @@ LOG = {
     "q_ref": slice(27, 32),
     "effort": 32,
     "load": 33,
+    "u": slice(34, 39),  # JTC output, before Psi
 }
 
 
