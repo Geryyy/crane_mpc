@@ -210,6 +210,7 @@ ADDED = {  # S cells that add a source to deployed
     "mech_psi1116": [*MECH, "--chain-psi", "1116"],  # no Psi step: no creep
     "mech1116T": [*MECH_1116, *DAY_1116[:4]],  # transfer day on the 11-18 lidar TF
     "mech1116": [*MECH_1116, "--lidar-tf-nominal", *DAY_1116[:4]],  # transfer: 11-16 Psi, tilt, TF
+    "mech1116e": [*ACT["creep0"], *MECH_1116[3:], "--lidar-tf-nominal", *DAY_1116],  # + 11-16 valve edges
 }
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],
