@@ -273,6 +273,20 @@ ADDED = {  # S cells that add a source to deployed
     "tuned1116": [*MECH_1116, "--lidar-tf-nominal", *DAY_1116[:4], *TUNE,
                   "--act-params", json.dumps({**TUNED, **H18})],  # held out: nothing fitted on 11-16
 }
+DROP = {  # tuned18 less one change (tune_act ablation); less H18 is the cell tuned
+    "a_top": ("chain_hyst_top",),
+    "a_open": ("chain_dead_open", "chain_dead_time_s", "chain_lag_s"),
+    "a_desc": ("descent",),
+    "a_arm": ("map_edge",),
+    "a_tele": ("sa+", "sa-"),
+}
+for _k, _keys in DROP.items():
+    _axes = "sw" if _k == "a_tele" else "sw,sa"
+    ADDED[_k] = [*MECH, "--release-along", "0.019", "--chain-axes", _axes, "--boom-i", "0.05",
+                 "--act-params",
+                 json.dumps({a: v for a, v in {**TUNED, **H18}.items() if a not in _keys})]
+ADDED["a_bi"] = [*MECH, "--release-along", "0.019", "--chain-axes", "sw,sa",
+                 "--act-params", json.dumps({**TUNED, **H18})]
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],
     "A": ["deployed", "cmp0", "step_cmp0", "db05", "db15p", "db15m", "creep0"],
