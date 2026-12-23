@@ -258,5 +258,17 @@
  "code_sha256_amendment_1": {
   "cfit.py": "3ec8f0908fdcced6d6137017001ae055967f54943041399543f1c8e5d8d3af24",
   "fidelity.py": "6e576ac7d2fc238909daf538a90c74a327b3aa456b8fdd80fa8fdec838a9037c"
+ },
+ "amendment_2": {
+  "committed": "before stage B and before any fold fit; stage A runs on (cfit.py 4c956146) and off (cfit.py 3ec8f090, same fit path) under way",
+  "reason": "honest fit-quality number on 18 Nov (coordinator, round 2). 16 Nov counts as seen: it was looked at in earlier rounds, so its evaluation is a second-day check, not an unseen test. The unseen test sets (12 Oct MPC runs, 19 Aug recordings) are not opened in this round.",
+  "design": "leave-one-recording-out over the 5 recordings of 18 Nov: 15-31-09-run1 (3 placements), 15-42-39-run2 (3), 16-05-58-run3 (2), 16-20-31-run3 (1), 16-35-48-run5 (3). Per fold, on the placements of the other four recordings: stage A with dead_open as chosen, from its registered start; stage B from the fold's A result, with the boom start that won (B1 or B2) and ka_edge 0.0022; B' as well if CO is the frozen candidate. maxfev, bounds, objective as registered; J's reference is mech on the fold's placements.",
+  "score": "held-out placements, closed-loop phase replay, the fold's parameters and the chosen telescope",
+  "fixed_from_full_fit": "dead_open, boom start, telescope, C or CO; the out-of-recording error is optimistic by these choices",
+  "report": "per cell RMS over the 12 placements: in sample (frozen candidate), out of recording (pooled held-out), mech; J of each against mech; out of recording minus mech and minus in sample, 95 % bootstrap over placements. Report only: A1-A3 unchanged.",
+  "code_sha256_amendment_2": {
+   "ccv.py": "2eb8e2f1b8bb263e39fcc54ec62e4cc8fbee90bfb81f9bfe22e1868cd0d81147",
+   "cfit.py": "3ec8f0908fdcced6d6137017001ae055967f54943041399543f1c8e5d8d3af24"
+  }
  }
 }
