@@ -270,5 +270,15 @@
    "ccv.py": "2eb8e2f1b8bb263e39fcc54ec62e4cc8fbee90bfb81f9bfe22e1868cd0d81147",
    "cfit.py": "3ec8f0908fdcced6d6137017001ae055967f54943041399543f1c8e5d8d3af24"
   }
+ },
+ "amendment_3": {
+  "committed": "after stage B run 1 and stage C on its returned point, before any further fit. Seen: stage A returned J 12.621 (on) / 12.624 (off), lowest logged 12.621 / 12.603; stage B returned 1000 (B1, infeasible) / 12.796 (B2), lowest logged 12.400 / 12.313; C (B2 returned) closed J 12.796, A1 fail, A2 pass",
+  "defect": "scipy 1.11.4 bounded Powell: the line search (bounded scalar minimisation on the feasible segment) never evaluates the current point and its result is accepted without comparison, so the iterate can get worse; a worse step also ends the run through the ftol test. B1 ended on an infeasible point after 331 evaluations ('terminated successfully'); B2 returned 12.796 after evaluating 12.313; both made no progress after evaluation ~145.",
+  "fix": "(1) a line-search result worse than the current point is rejected and the iterate stays (cfit.py monotone_powell wraps scipy's _linesearch_powell); (2) a run's result is its lowest logged J, the best evaluated parameter set (cfit.py final log line).",
+  "rerun": "stages A and B run again under the fix from the registered starts, with the same objective, bounds, constraint, maxfev, xtol and ftol; logs in ~/cbs_attr_replay/cfit/a3/ on cds-ebc. Run-1 logs are kept and reported, not used. Stage C, the accept rules, amendments 1 and 2 unchanged; B' and the leave-one-recording-out folds use the fixed optimizer.",
+  "code_sha256_amendment_3": {
+   "cfit.py": "a3456af0f78171812b964f8b1794719e739fd7a4a74fca423dd4abbb83e863fa",
+   "ccv.py": "2eb8e2f1b8bb263e39fcc54ec62e4cc8fbee90bfb81f9bfe22e1868cd0d81147"
+  }
  }
 }
