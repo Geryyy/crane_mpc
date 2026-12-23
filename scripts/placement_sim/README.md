@@ -482,8 +482,8 @@ goes at release), which flatters the tip's refine of c0_b0.
     ./study.py S --cells LKACBG,AC,LcalKel,tilt,hold18 --list
 
 A cell names the source groups it idealises, in this order; `deployed` idealises none and has
-A/deployed's flags (test_study.py), so v7 A/deployed, B/bias0 (= S/B) and A/creep0 (= S/C) carry over.
-Any spelling in order runs (`LcalKel`), a group alone takes all its parts:
+A/deployed's flags (test_study.py). Byte-identical csvs at 32d6aff: S/deployed = v7 A/deployed (60/60,
+seeds 20-39), S/B = v7 B/bias0, S/AC = v7sep D/act_ideal (seed 20). Any spelling in order runs (`LcalKel`), a group alone takes all its parts:
 
 | group | parts | idealised by |
 |---|---|---|
@@ -495,7 +495,8 @@ Any spelling in order runs (`LcalKel`), a group alone takes all its parts:
 | G grasp | yaw, tilt | grasp yaw mean and sd 0; tilt sd 0 |
 
 Added sources: `tilt` (`--truck-roll -0.0195`, 18 Nov; pitch pending), `hold18` / `hold30`
-(`--release-along`, field mean / max pitch). New flags, off by default:
+(`--release-along`; 19 mm [2, 37] puts the neighbour pitch on 18 Nov's 930 mm, hold18 gives 929 mm
+[925, 933]). New flags, off by default:
 - `--chain-creep` acts on whatever drives the slew (chain, `--act-*` layer, plain C3), no longer only
   inside the chain, so A idealised keeps C.
 - `--act-axes AX,AX`: axes the `--act-*` layer drives; an axis neither it nor the chain drives is C3
