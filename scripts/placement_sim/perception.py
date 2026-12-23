@@ -63,6 +63,8 @@ BACKLASH = 0.75e-3  # rad, direction term, fades ~30 s after a stop
 # set T residual in moved_with_q1; with k and the angle scale the 11-18 static slope:
 # -9.5 rad, +27.2 - 11.7 R tan mm/rad, 4.2 mm per 10 deg at 4.2 m
 COLUMN_OFFSET = (-0.0272, 0.0095, 0.0)  # m
+# nominal TF (11-16): + the Seyond origin move of set T; static slope 15.4 mm / 10 deg, field 16.3
+COLUMN_OFFSET_NOMINAL = (0.0058, -0.0425, -0.004)  # m
 MOUNT_ROT_SD = (1.2e-3, 2.5e-3, 2.2e-3)  # rad about parent x y z; phase A, B
 TIP_OFFSET_SD = 0.010  # m per axis, tip calibrated against the jaws; assumed
 THETA2_GAIN = 0.023  # true/read - 1 about THETA2_PIVOT, elastic tree
@@ -414,7 +416,7 @@ def _row_split(own, own_fit, merged, size):
 class Perception:
     """One calibration instance: the mount errors are drawn once, the scan noise per call."""
 
-    def __init__(self, scales=None, seed=None):
+    def __init__(self, scales=None, seed=None, column_offset=COLUMN_OFFSET):
         unknown = set(scales or {}) - set(SOURCES)
         if unknown:
             raise ValueError(f"unknown sources {sorted(unknown)}, known {SOURCES}")
@@ -422,7 +424,7 @@ class Perception:
         self.scales.update(scales or {})
         self.rng = np.random.default_rng(seed)  # int or run_wall's Generator
         self.mount_error = {  # translation, rotation vector in the sensor's parent frame
-            "column": (np.array(COLUMN_OFFSET), self.rng.normal(0.0, MOUNT_ROT_SD)),
+            "column": (np.array(column_offset), self.rng.normal(0.0, MOUNT_ROT_SD)),
             "tip": (
                 self.rng.normal(0.0, TIP_OFFSET_SD, 3),
                 self.rng.normal(0.0, MOUNT_ROT_SD),
@@ -687,10 +689,10 @@ def _lift_sign(joint):
 _default = None
 
 
-def configure(scales=None, seed=None) -> Perception:
+def configure(scales=None, seed=None, nominal_tf=False) -> Perception:
     """Replace the module instance the two functions below use."""
     global _default
-    _default = Perception(scales, seed)
+    _default = Perception(scales, seed, COLUMN_OFFSET_NOMINAL if nominal_tf else COLUMN_OFFSET)
     return _default
 
 

@@ -197,6 +197,8 @@ SOURCES = {  # source group -> parts -> flags that idealise it
 TILT = ["--truck-roll", "-0.0201", "--truck-pitch", "0.0002"]  # 18 Nov, truck_pitch.txt
 VALVE = ["--chain-step-flow", *ACT["creep0"]]  # slew creep from the valve, injection off
 MECH = [*VALVE, "--act-descent", *TILT]
+MECH_1116 = [*VALVE, "--act-descent", "--truck-roll", "-0.0173", "--truck-pitch", "-0.0158",
+             "--release-along", "0.019"]  # nothing fitted on 11-16; its deadband edges left out
 ADDED = {  # S cells that add a source to deployed
     "tilt": TILT,
     "hold18": ["--release-along", "0.018"],  # field mean pitch 0.930 m, sim 0.912
@@ -206,10 +208,8 @@ ADDED = {  # S cells that add a source to deployed
     "mech0": MECH,  # every mechanism, no hold-off
     "mech": [*MECH, "--release-along", "0.019"],  # digital-twin candidate; hold-off as calibrated
     "mech_psi1116": [*MECH, "--chain-psi", "1116"],  # no Psi step: no creep
-    "mech1116": [*VALVE, "--act-descent", "--truck-roll", "-0.0173", "--truck-pitch", "-0.0158",
-                 "--release-along", "0.019", *DAY_1116[:4]],  # transfer: 11-18 valve, 11-16 Psi
-    "mech1116db": [*ACT["creep0"], "--act-descent", "--truck-roll", "-0.0173", "--truck-pitch",
-                   "-0.0158", "--release-along", "0.019", *DAY_1116],  # 11-16 valve edges
+    "mech1116T": [*MECH_1116, *DAY_1116[:4]],  # transfer day on the 11-18 lidar TF
+    "mech1116": [*MECH_1116, "--lidar-tf-nominal", *DAY_1116[:4]],  # transfer: 11-16 Psi, tilt, TF
 }
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],

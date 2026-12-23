@@ -105,6 +105,9 @@ def arguments(argv):
         help="perception.configure scales, e.g. noise=0.5",
     )
     parser.add_argument(
+        "--lidar-tf-nominal", action="store_true", help="column lidar on the 11-16 TF"
+    )
+    parser.add_argument(
         "--elastic-scale",
         action="append",
         default=[],
@@ -261,7 +264,8 @@ def main(argv=None) -> int:
         scales = {
             k: float(v) for k, v in (s.split("=") for s in options.perception_scale)
         }
-        perception.configure(scales or None, rng["perception"])
+        extra = {"nominal_tf": True} if options.lidar_tf_nominal else {}
+        perception.configure(scales or None, rng["perception"], **extra)
     if hasattr(elastic, "configure"):
         elastic.configure({k: float(v) for k, v in (s.split("=") for s in options.elastic_scale)})
     plan = yaml.safe_load(PLANS.read_text())["wall_plans"][options.plan]
