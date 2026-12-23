@@ -494,9 +494,17 @@ seeds 20-39), S/B = v7 B/bias0, S/AC = v7sep D/act_ideal (seed 20). Any spelling
 | B in-hand bias | | `--in-hand-bias 0` |
 | G grasp | yaw, tilt | grasp yaw mean and sd 0; tilt sd 0 |
 
-Added sources: `tilt` (`--truck-roll -0.0195`, 18 Nov; pitch pending), `hold18` / `hold30`
+Added sources: `tilt` (`--truck-roll -0.0201 --truck-pitch 0.0002`, 18 Nov), `hold18` / `hold30`
 (`--release-along`; 19 mm [2, 37] puts the neighbour pitch on 18 Nov's 930 mm, hold18 gives 929 mm
 [925, 933]). New flags, off by default:
+- Mechanism cells (`mech0`, `mech` = + hold-off, `mcreep`, `mdesc`, `mech_psi1116`, 16 Nov:
+  `mech1116` frozen on 18 Nov, `mech1116e` with that day's valve edges, `mech1116T` on the 18 Nov
+  lidar mount): `--chain-step-flow` (slew valve table at the Psi step: 2.69 mrad/s at sp 13.73),
+  `--act-descent` (boom lowering with a block carried, on the `--act-*` layer), `--pickup-shift mixed`
+  (radial misread, tangential motion), `--lidar-tf-nominal` (column lidar mount of 16 Nov),
+  `--trace` (`.npz` log of every set-down). Roll and the Psi step give the in-air slew creep with
+  no injection; `mech` is not a better twin than `deployed`. Results and limits:
+  `records/analysis_2026-11-18/attribution/sim_mech/README.md`.
 - `--chain-creep` acts on whatever drives the slew (chain, `--act-*` layer, plain C3), no longer only
   inside the chain, so A idealised keeps C.
 - `--act-axes AX,AX`: axes the `--act-*` layer drives; an axis neither it nor the chain drives is C3
