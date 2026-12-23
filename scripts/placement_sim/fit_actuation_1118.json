@@ -247,5 +247,16 @@
  "code_sha256": {
   "cfit.py": "4c956146cd6bf9584cb439a59f0fb2ad310aaa8b56048bcb1d0cba354d597d16",
   "fidelity.py": "6e576ac7d2fc238909daf538a90c74a327b3aa456b8fdd80fa8fdec838a9037c"
+ },
+ "amendment_1": {
+  "committed": "before stage B. Stage A (slew block, closed-only J) ran under the original text, cfit.py sha256 4c956146cd6bf9584cb439a59f0fb2ad310aaa8b56048bcb1d0cba354d597d16; the eval and closed-only fit paths are unchanged by this amendment",
+  "reason": "18 Nov slope test (no fit; mech plus a lowering law whose velocity at |u| 1.8 mrad/s is held at 6.8 mrad/s, plateau slope 0 / 0.5 / 1.0 / 1.5): closed-loop lowering-in-the-air boom end error 6.5 / 2.5 / 1.1 / 0.8 mm, open-loop 5.0 / 5.1 / 7.8 / 11.5 mm. The closed-loop residual replay rewards a plant that answers the feedback more strongly whether or not the crane does, so a closed-only objective can trade plant accuracy for loop gain.",
+  "candidate_CO": "second candidate: J_CO = J (closed, as above) + J_open (same form on the open-loop phase replay, reference mech open loop, mech.18o.npz). One Powell run (stage B'), all 11 free, from the closed-only candidate C, maxfev 400; dead_open from A, telescope as decided for C in stage C.",
+  "order": "C (closed-only objective, as instructed) is tested first against A1-A3. If C fails any, CO is tested against A1-A3. The first that passes is frozen. If neither passes, C is frozen and reported as rejected. The 16 Nov evaluation runs once, on the frozen one.",
+  "reported_not_accept": "placement runs: boom command in the air (field -1.8 mrad/s), boom lead before first contact (field +6.9 mrad), final error, walls complete"
+ },
+ "code_sha256_amendment_1": {
+  "cfit.py": "3ec8f0908fdcced6d6137017001ae055967f54943041399543f1c8e5d8d3af24",
+  "fidelity.py": "6e576ac7d2fc238909daf538a90c74a327b3aa456b8fdd80fa8fdec838a9037c"
  }
 }
