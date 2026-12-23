@@ -17,7 +17,7 @@ import numpy as np
 from moves import A2B_TCP_Z
 from world import GRIP_Z, LOG, PLANNED, LoadOff, wrap
 
-WITHIN = 0.03  # m, in-air exit
+WITHIN = 0.03  # m, in-air exit; run_wall --in-air-exit
 REFLY = 0.02  # m short along the entry
 HEIGHT_BAND = 0.20  # m, in-air height gate
 SETTLE_TIMEOUT = 60.0  # s
@@ -38,6 +38,7 @@ class Sequence:
     def __init__(self, world, moves, options, rng=None):
         self.w, self.mv, self.o, self.rng = world, moves, options, rng
         self.sd = options.slow_down
+        self.within = getattr(options, "in_air_exit", WITHIN)
 
     # --- primitives --------------------------------------------------------
 
@@ -212,7 +213,7 @@ class Sequence:
             ev["passes"].append((m0, w.t, meas, miss.copy()))
             if z_wp - meas[2] >= HEIGHT_BAND:
                 raise PlaceFailed("in-air height")
-            if np.hypot(*miss) < WITHIN:
+            if np.hypot(*miss) < self.within:
                 within = True
                 break
             off = off + miss / k
@@ -222,7 +223,7 @@ class Sequence:
             m0 = w.t
             meas = self.measure(self.block, 2.7)
             ev["passes"].append((m0, w.t, meas, A - meas[:2]))
-            if np.hypot(*(A - meas[:2])) >= WITHIN:
+            if np.hypot(*(A - meas[:2])) >= self.within:
                 raise PlaceFailed("in-air final miss")
         ev["within"] = ev["passes"][-1]
         ev["wp_cmd"] = self.cmds[-1][1]
@@ -334,7 +335,9 @@ class Sequence:
     def release(self):
         self.phase("release")
         self.ev["t_release"] = self.w.t
-        self.w.release(self.o.release_shift)
+        face = self.A - self.T[:2]  # course start, bridge: none
+        hold = getattr(self.o, "release_along", 0.0) if np.hypot(*face) >= 0.01 else 0.0
+        self.w.release(self.o.release_shift, hold * face / max(np.hypot(*face), 1e-9))
         self.run(JAWS_S)
         self.lift(loaded=False)
         self.phase("refine")

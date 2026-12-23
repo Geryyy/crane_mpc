@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wire_chain"))
 import actuation  # noqa: E402
 import crane_model.mujoco_plant as mujoco_plant  # noqa: E402
 import harness  # noqa: E402
+import passive  # noqa: E402
 import replay  # noqa: E402
 from crane_model.conventions import canonical_joints  # noqa: E402
 from crane_model.mujoco_plant import TOOL_INDEX  # noqa: E402
@@ -194,6 +195,9 @@ class World:
             mujoco_plant.with_scenery = original
         p, mj, m = self.plant, self.plant._mj, self.plant.model
         self.mj, self.model, self.data = mj, m, p.data
+        tilt = getattr(options, "truck_pitch", 0.0), getattr(options, "truck_roll", 0.0)
+        if any(tilt):  # static truck tilt: the ground stays K0's xy plane
+            m.opt.gravity[:] = passive.gravity(*tilt, np.linalg.norm(m.opt.gravity))
         name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
         self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
         self.tcp = name(mj.mjtObj.mjOBJ_BODY, TCP_BODY)
@@ -320,14 +324,16 @@ class World:
             parts.append((((v - pm) @ Rm - self.hand_pos) @ Rh.reshape(3, 3), f))
         return parts
 
-    def release(self, shift_across=0.0):
-        """Jaws open: the carried block becomes a free body at its pose and velocity."""
+    def release(self, shift_across=0.0, shift=(0.0, 0.0)):
+        """Jaws open: the carried block turns free, moved along the jaw axis and by `shift`."""
         m, d, mj = self.model, self.data, self.mj
         block = self.carried
         k = self.ids.index(block)
         a, v = self.free[k], self.free_v[k]
         R = d.xmat[self.hand].reshape(3, 3)
         d.qpos[a : a + 3] = d.xpos[self.hand] + shift_across * R[:, 1]
+        if np.any(shift):
+            d.qpos[a : a + 2] += shift
         d.qpos[a + 3 : a + 7] = d.xquat[self.hand]
         vel = np.zeros(6)
         mj.mj_objectVelocity(m, d, mj.mjtObj.mjOBJ_BODY, self.hand, vel, 0)
@@ -360,8 +366,6 @@ class World:
 
     def _seed(self, q):
         """Plant at q (passive at its hang), JTC holding there, C3 holding the load up."""
-        import passive
-
         p = self.plant
         q = np.array(q, float)
         q[PASSIVE] = passive.hang(p, q)

@@ -71,3 +71,12 @@ def test_pendulum_stays_plumb_when_the_plant_reports_the_tip_sensor():
 def test_far_landing_reads_high_at_the_gate_like_the_field():
     gate = -el.truth_offset(LOAD_OFF, 880.0)[2] + el.IN_AIR_HANG - 1.05  # BT: rigid FK - 1.05
     assert 0.060 < gate < 0.110  # field +84 mm, landing_gate_1118.csv; 1.05 hang gave +127
+
+
+def test_payload_term_off_leaves_no_load_dependence():
+    el.configure({"payload": 0.0})
+    try:
+        np.testing.assert_allclose(el.truth_offset(LOAD_OFF, 880.0), el.truth_offset(LOAD_OFF, 0.0))
+    finally:
+        el.configure()
+    assert el.truth_offset(LOAD_OFF, 880.0)[2] < el.truth_offset(LOAD_OFF, 0.0)[2]

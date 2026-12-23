@@ -48,6 +48,15 @@ LATERAL_K = (
 )
 
 D4 = 3.157001602823  # telescope base length, URDF dh_trans4
+TERMS = {"gain": 1.0, "self_weight": 1.0, "payload": 1.0}  # configure(); tip zero, hang stay
+
+
+def configure(scales=None):
+    """Scale the structure terms: theta2 gain (S2, A2), self-weight bend, payload droop and bend."""
+    unknown = set(scales or {}) - set(TERMS)
+    if unknown:
+        raise ValueError(f"unknown terms {sorted(unknown)}, known {list(TERMS)}")
+    TERMS.update(dict.fromkeys(TERMS, 1.0), **(scales or {}))
 
 
 def _rx(a):
@@ -111,9 +120,9 @@ def _structure(q, payload):
     """Boom angle error and total telescope bend of the true crane, rad."""
     tip, _ = _fk(*_args(q))
     reach = np.hypot(tip[0], tip[1])
-    load = payload / PAYLOAD_REF
-    d2 = A2 + S2 * (q["theta2_boom_joint"] - 0.9) - load * (DROOP[0] + DROOP[1] * reach)
-    b = bending(q) - load * TELE_LOAD * max(reach - 3.3, 0.0)
+    g, w, load = TERMS["gain"], TERMS["self_weight"], TERMS["payload"] * payload / PAYLOAD_REF
+    d2 = g * (A2 + S2 * (q["theta2_boom_joint"] - 0.9)) - load * (DROOP[0] + DROOP[1] * reach)
+    b = w * bending(q) - load * TELE_LOAD * max(reach - 3.3, 0.0)
     return d2, b
 
 

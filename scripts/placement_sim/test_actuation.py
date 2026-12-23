@@ -24,3 +24,33 @@ def test_hysteresis_closes_per_direction(direction):
     closed = ramp[300 + np.argmax(v[300:] < actuation.EDGE_V)]
     expected = chain.edge[0, side] - (0.5, 7.0)[side] * 1e-3  # 0.5 x 1, 1 x 7 sp
     assert closed == pytest.approx(expected, abs=0.4e-3)  # dead time + lag: 0.2 sp
+
+
+class C3:  # stub: delivers the command it gets
+    fit = argparse.Namespace(dead_time_s=0.06)
+
+    def reset(self, tau, u):
+        pass
+
+    def step(self, u, dq):
+        return u
+
+
+def built(*flags):
+    parser = argparse.ArgumentParser()
+    actuation.add_arguments(parser)
+    parser.add_argument("--dead-time", type=float, default=None)
+    return actuation.wrap(C3(), parser.parse_args(list(flags)), 0.01)
+
+
+def test_creep_rides_on_plain_c3():
+    plant = built("--chain-creep", "--act-params", '{"chain_creep": {"sw": [0.001, 0]}}')
+    lowering, lifting = np.array([0.0005, -0.01, 0, 0, 0]), np.array([0.0005, 0.01, 0, 0, 0])
+    assert plant.step(lowering, None)[0] == pytest.approx(0.0015)
+    assert plant.step(lifting, None)[0] == 0.0005
+
+
+def test_axes_off_the_layers_keep_c3_dead_time():
+    plant = built("--act-chain", "--chain-axes", "sw")  # boom..rotator: no --act-* layer
+    out = [plant.step(np.array([0, 0.01, 0, 0, 0]), None)[1] for _ in range(8)]
+    assert out == [0.0] * 6 + [0.01] * 2  # 0.06 s at 0.01 s

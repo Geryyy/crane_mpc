@@ -19,9 +19,11 @@ it bit for bit, so fresh seeds, not reruns, give independent samples.
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from itertools import combinations
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -175,6 +177,23 @@ MODE = {
     ],  # plan targets, FK + pickup grasp offset, no loop
     "scan": ["--measure", "relative"],  # one-scan relative: frame errors cancel
 }
+SOURCES = {  # source group -> parts -> flags that idealise it (attribution/sim_design.md 2)
+    "L": {"cloud": PERC["noise0"], "cal": scales(angle_scale=0, mount=0)},  # lidar
+    "K": {
+        "enc": scales(encoder_scale=0, direction=0, fk_chain=0),
+        "el": ["--elastic", "elastic_stub"],
+    },  # kinematics, elasticity
+    "A": {"sw": [], "ax": []},  # slew chain, boom..rotator maps -> C3 as fitted, by flags()
+    "C": {"": ACT["creep0"]},  # creep, kept on C3
+    "B": {"": PERC["bias0"]},  # in-hand bias
+    "G": {
+        "yaw": ["--grasp-yaw-mean", "0", "--grasp-yaw-sd", "0"],
+        "tilt": ["--grasp-tilt-sd", "0"],
+    },  # grasp yaw, tilt
+}
+ADDED = {  # S cells that add a source to deployed
+    "tilt": ["--truck-roll", "-0.0195"],  # 18 Nov static roll, field_forensics (b); pitch pending
+}
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],
     "A": ["deployed", "cmp0", "step_cmp0", "db05", "db15p", "db15m", "creep0"],
@@ -182,7 +201,22 @@ LEVERS = {  # v6 default cells
     "C": ["absplace_column_dep", "rel_tip_dep", "scan_tip_dep", "absplace_tip_dep"],
     "D": ["ideal"],
     "E": ["deployed", "cmp0"],  # A levers on the 11-16 day (slew stop dominant)
+    "S": ["deployed", "LKACBG", *"LKACBG", *("LKACBG".replace(g, "") for g in "LKACBG"),
+          "Lcloud", "Lcal", "Kenc", "Kel", "Asw", "Aax", "Gyaw", "Gtilt"],  # S1 screen
 }
+
+
+def source_cell(name):
+    """S cell: 'deployed', or the groups / parts idealised, e.g. 'LK', 'Kel', 'LKACBG'."""
+    tokens = re.findall(r"([LKACBG])([a-z]*)", name) if name != "deployed" else []
+    if "".join(g + p for g, p in tokens) != name.replace("deployed", "") or any(
+        p and p not in SOURCES[g] for g, p in tokens
+    ):
+        return None
+    ideal = {(g, q) for g, p in tokens for q in SOURCES[g] if p in ("", q)}
+    extra = [f for g, parts in SOURCES.items() for q, fl in parts.items() if (g, q) in ideal
+             for f in fl]
+    return [], extra, ("A", "sw") not in ideal, ("A", "ax") not in ideal
 
 
 def cells(study):
@@ -206,17 +240,23 @@ def cells(study):
         return {k: (ACT[k], DAY_1116) for k in ACT}
     if study == "D":
         return {"ideal": (None, PERC["off"]), "act_ideal": (None, [])}  # act_ideal: C3 only, perception kept
+    if study == "S":  # any source_cell name runs; these are listed
+        names = ["deployed"] + ["".join(c) for k in range(1, 7) for c in combinations("LKACBG", k)]
+        names += [g + p for g in SOURCES for p in SOURCES[g] if p]
+        return {n: source_cell(n) for n in names} | {k: ([], v) for k, v in ADDED.items()}
     raise SystemExit(f"unknown study {study}")
 
 
-def flags(model, act, extra):
+def flags(model, act, extra, slew=True, axes=True):
+    """Cell flags; slew / axes False: slew chain / boom..rotator maps off, C3 as fitted there."""
     h, occlusion = MODELS[model]
     world = WORLD + (["--jaw-occlusion"] if occlusion else [])
     params = {
         "chain_creep": {"sw": [1e-3 * x for x in CREEP[h]]},
         "chain_hyst": {"sw": HYST[h]},
     }
-    chain = CHAIN + ["--act-params", json.dumps(params)] + EMPIRICAL
+    chain = (CHAIN if slew else ["--chain-creep"]) + ["--act-params", json.dumps(params)]
+    chain += (EMPIRICAL + ([] if slew else ["--act-axes", "ha,ka,sa,ro"])) if axes else []
     return world + ([] if act is None else chain + act) + extra
 
 
@@ -278,6 +318,8 @@ def main(argv=None) -> int:
         for study in studies:
             table = cells(study)
             for name in o.cells.split(",") if o.cells else LEVERS[study]:
+                if study == "S" and name not in table and source_cell(name):
+                    table[name] = source_cell(name)
                 if name not in table:
                     raise SystemExit(f"{study}: no cell {name}; cells {list(table)}")
                 cell_flags = flags(model, *table[name]) + o.extra.split()

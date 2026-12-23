@@ -37,6 +37,9 @@ reversal crosses the whole band. Closed valve: pressure relaxes to rest. `--chai
 scales the compliance. `--chain-backlash`: rotator gear play, total travel.
 `--chain-creep`: empirical +theta1 slew creep while the boom lowers and |u_sw| < EDGE_V, rate
 drawn once per actuator build (= per placement in run_wall) from N(mean, sd), x S; cause unknown.
+On the delivered command of whatever drives the slew (chain, --act-* layer or plain C3).
+`--act-axes`: the axes the --act-* layer drives; an axis neither it nor the chain drives is C3 as
+fitted, its dead time kept.
 """
 
 import argparse
@@ -147,6 +150,8 @@ def add_arguments(parser) -> None:
                        metavar="SCALE", help="u -> Psi -> H -> C3 instead; value = H gain")
     group.add_argument("--chain-axes", default=None, metavar="AX,AX",
                        help="axes the chain drives, the rest the --act-* layer; default all")
+    group.add_argument("--act-axes", default=None, metavar="AX,AX",
+                       help="axes the --act-* layer drives; default all; others plain C3")
     group.add_argument("--chain-psi", choices=("1118", "1116"), default="1118")
     group.add_argument("--chain-psi-step", type=_sides, default=None, metavar="S[,S-]",
                        help="Psi step at u = 0+ = S x the scaled H edge; default deployed")
@@ -184,12 +189,13 @@ def active(options) -> bool:
                for n in ("map", "delay", "stick", "chain"))
 
 
-def chain_axes(options) -> np.ndarray:
-    """Mask of the axes the chain drives."""
-    names = getattr(options, "chain_axes", None)
+def chain_axes(options, flag="chain_axes") -> np.ndarray:
+    """Mask of the axes the chain (flag act_axes: the --act-* layer) drives."""
+    names = getattr(options, flag, None)
     names = AXES if names is None else names.split(",")
     if set(names) - set(AXES):
-        raise SystemExit(f"--chain-axes: unknown {sorted(set(names) - set(AXES))}, known {AXES}")
+        raise SystemExit(f"--{flag.replace('_', '-')}: unknown {sorted(set(names) - set(AXES))}, "
+                         f"known {AXES}")
     return np.isin(AXES, names)
 
 
@@ -219,31 +225,37 @@ def chain_options(options):
 def wrap(actuator, options, timestep):
     """`actuator` itself when every element is off, so the plant is bit-identical."""
     if chain_on(options):
-        if chain_axes(options).all():
-            return Chain(actuator, options, timestep)
-        return Hybrid(actuator, options, timestep)
-    return Actuation(actuator, options, timestep) if active(options) else actuator
+        layer = (Chain if chain_axes(options).all() else Hybrid)(actuator, options, timestep)
+    else:
+        layer = Actuation(actuator, options, timestep) if active(options) else actuator
+    if getattr(options, "chain_creep", None) is None:
+        return layer
+    return Creep(layer, actuator, options)
 
 
 class Actuation:
     def __init__(self, inner, options, timestep) -> None:
         self.inner, self.dt = inner, float(timestep)
         p = parameters(options)
+        on = chain_axes(options, "act_axes")
         self.map_on = options.act_map is not None
         if self.map_on:
-            scale = options.act_map * np.array([p["map_scale"][a] for a in AXES])
+            scale = on * options.act_map * np.array([p["map_scale"][a] for a in AXES])
             self.gain = {
                 side: 1.0 + scale[:, None]
                 * (np.array([p[f"map_{side}"][a] for a in AXES], float) - 1.0)
                 for side in ("positive", "negative")
             }
         delay = np.zeros(len(AXES))
+        if chain_on(options) or options.act_delay is not None:  # chain_options took C3's out
+            delay[:] = inner.fit.dead_time_s if options.dead_time is None else options.dead_time
         if options.act_delay is not None:
-            delay = options.act_delay * np.array([p["dead_time_s"][a] for a in AXES])
+            delay = np.where(on, options.act_delay * np.array([p["dead_time_s"][a] for a in AXES]),
+                             delay)
         self.n_delay = np.round(delay / self.dt).astype(int)
         nan = float("nan")
         stick = options.act_stick
-        self.sticks = np.array([stick is not None and a in p["release"] for a in AXES])
+        self.sticks = on & np.array([stick is not None and a in p["release"] for a in AXES])
         s = 0.0 if stick is None else stick
         self.th_pos = s * np.array([p["breakaway_positive"].get(a) or 0.0 for a in AXES])
         self.th_neg = s * np.array([p["breakaway_negative"].get(a) or 0.0 for a in AXES])
@@ -320,8 +332,7 @@ class Chain:
         p = parameters(options)
         self.table = psi.PSI_1116 if options.chain_psi == "1116" else None
         n = len(AXES)
-        on = {k: getattr(options, f"chain_{k}")
-              for k in ("hyst", "floor", "band", "backlash", "creep")}
+        on = {k: getattr(options, f"chain_{k}") for k in ("hyst", "floor", "band", "backlash")}
         self.h = []
         for a in AXES:
             sides = []
@@ -352,13 +363,6 @@ class Chain:
                 self.relax[i] = 1.0 / p["chain_relax_s"][a]
             if on["backlash"] is not None:
                 self.lost[i] += 0.5 * on["backlash"] * p["chain_backlash"].get(a, 0.0)
-        self.creep = np.zeros(n)
-        if on["creep"] is not None:
-            if not _CREEP_RNG:
-                _CREEP_RNG.append(stream(getattr(options, "seed", None), "creep"))
-            for a, (mean, sd) in p["chain_creep"].items():
-                self.creep[AXES.index(a)] = on["creep"] * (
-                    mean + sd * _CREEP_RNG[0].standard_normal())
         self.n_delay = np.round(np.array([p["chain_dead_time_s"][a] for a in AXES])
                                 / self.dt).astype(int)
         lag = np.array([p["chain_lag_s"][a] for a in AXES])
@@ -452,8 +456,6 @@ class Chain:
             self.taken[i] = min(high, max(low, taken))
             if sp[i] == 0.0:
                 self.taken[i] -= self.relax[i] * self.taken[i] * self.dt
-        if self.creep.any() and u[AXES.index("ha")] < 0.0:
-            out += np.where(np.abs(u) < EDGE_V, self.creep, 0.0)
         return out
 
 
@@ -475,6 +477,38 @@ class Hybrid:
         self.chain.reset(tau, u)
         self.empirical.reset(tau, u)
 
+    def command(self, u) -> np.ndarray:
+        return np.where(self.mask, self.chain.command(u), self.empirical.command(u))
+
     def step(self, u, dq) -> np.ndarray:
-        out = np.where(self.mask, self.chain.command(u), self.empirical.command(u))
-        return self.inner.step(out, dq)
+        return self.inner.step(self.command(u), dq)
+
+
+class Creep:
+    """--chain-creep on the command `layer` delivers to C3 (`inner`; layer = inner: plain C3)."""
+
+    def __init__(self, layer, inner, options) -> None:
+        self.layer, self.inner = layer, inner
+        if not _CREEP_RNG:
+            _CREEP_RNG.append(stream(getattr(options, "seed", None), "creep"))
+        self.rate = np.zeros(len(AXES))
+        for a, (mean, sd) in parameters(options)["chain_creep"].items():
+            self.rate[AXES.index(a)] = options.chain_creep * (
+                mean + sd * _CREEP_RNG[0].standard_normal())
+        self.on = self.rate != 0.0
+
+    def __getattr__(self, name):
+        return getattr(self.layer, name)
+
+    def reset(self, tau=None, u=None) -> None:
+        self.layer.reset(tau, u)
+
+    def command(self, u) -> np.ndarray:
+        u = np.asarray(u, float).reshape(len(AXES))
+        out = u if self.layer is self.inner else self.layer.command(u)
+        if self.on.any() and u[AXES.index("ha")] < 0.0:
+            out = np.where(self.on, out + np.where(np.abs(u) < EDGE_V, self.rate, 0.0), out)
+        return out
+
+    def step(self, u, dq) -> np.ndarray:
+        return self.inner.step(self.command(u), dq)

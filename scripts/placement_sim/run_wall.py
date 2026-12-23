@@ -32,7 +32,7 @@ import passive  # noqa: E402
 import replay  # noqa: E402
 import world as W  # noqa: E402
 from moves import Moves  # noqa: E402
-from sequence import Sequence, budget  # noqa: E402
+from sequence import WITHIN, Sequence, budget  # noqa: E402
 
 PLANS = (
     harness.PACKAGE.parent
@@ -104,6 +104,13 @@ def arguments(argv):
         metavar="SOURCE=S",
         help="perception.configure scales, e.g. noise=0.5",
     )
+    parser.add_argument(
+        "--elastic-scale",
+        action="append",
+        default=[],
+        metavar="TERM=S",
+        help="elastic.configure scales: gain, self_weight, payload",
+    )
     parser.add_argument("--out", type=Path, help="csv; default <plan>_s<seed>.csv")
     parser.add_argument(
         "--segments",
@@ -138,6 +145,25 @@ def arguments(argv):
         default=0.0,
         help="m along the jaw axis when the jaws open",
     )
+    parser.add_argument(
+        "--release-along",
+        type=float,
+        default=0.0,
+        help="m away from the face a block was set against when the jaws open (contact hold-off)",
+    )
+    parser.add_argument(
+        "--in-air-exit",
+        type=float,
+        default=WITHIN,
+        help="m, in-air loop exit radius",
+    )
+    parser.add_argument(
+        "--truck-roll",
+        type=float,
+        default=0.0,
+        help="rad, static truck_roll: gravity in K0 (passive.gravity); 0 level",
+    )
+    parser.add_argument("--truck-pitch", type=float, default=0.0, help="rad, static truck_pitch")
     parser.add_argument(
         "--in-hand-bias",
         type=float,
@@ -229,6 +255,8 @@ def main(argv=None) -> int:
             k: float(v) for k, v in (s.split("=") for s in options.perception_scale)
         }
         perception.configure(scales or None, rng["perception"])
+    if hasattr(elastic, "configure"):
+        elastic.configure({k: float(v) for k, v in (s.split("=") for s in options.elastic_scale)})
     plan = yaml.safe_load(PLANS.read_text())["wall_plans"][options.plan]
     items = plan["sequence"]
     blocks = [plan["block_bindings"][it["id"]] for it in items]
