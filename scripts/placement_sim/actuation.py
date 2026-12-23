@@ -45,7 +45,7 @@ built up (`chain_step_flow`; slew +: 2.69 mrad/s, 18 Nov outside the set-downs).
 holds a median over the build-up there, which the band then counts again.
 `--act-descent`: boom lowering with a block in the jaws (attribution/descent section 6), on the
 --act-* layer, in place of the load-blind map row; `observe_load` gives the carried share. Crawl
-(|u| < 10 mrad/s): in the air dq = 1.1 u - 5 mrad/s, the offset fading in over the first 2 mrad/s;
+(|u| < 10 mrad/s): in the air dq = 1.1 u - 5 mrad/s, the offset fading in over the first 0.5 mrad/s;
 landing (share < 0.8) dq = -2.2 mrad/s whatever the command. Above: x1.33 / x1.25. Plus a boom lag
 (both directions) that brings dead time + lag to the measured 0.40 s.
 """
@@ -140,12 +140,12 @@ DESCENT = {  # boom lowering, block carried; rad/s; descent/profile_out.txt, gai
     "crawl": 0.010,  # |u| below: the two crawl laws
     "slope": 1.1,
     "offset": 0.005,
-    "fade": 0.002,  # |u| over which the offset comes in; not identified below the stroke's 2
+    "fade": 0.0005,  # |u| over which the offset comes in; full at the 0.8 the field shows
     "landing": (0.0022, 0.003),  # dq, |u| it is reached at
     "share": 0.8,  # carried share below which the block is landing
     "speed": (0.010, 0.020, 0.0325, 0.05, 0.075, 0.11),  # |u| -> gain; 0.11 up: the map's
     "gain": (1.6, 1.33, 1.33, 1.25, 1.25, 1.10),
-    "lag_s": 0.2,  # after the 0.09 s dead time and C3: 0.40 s in all
+    "lag_s": 0.21,  # dead time and C3 give 0.19 s (step response): 0.40 s in all
 }
 DEFAULTS.update(CHAIN)
 EDGE_V = 0.002  # rad/s (m/s): H deadband edge = sp where H reaches this
