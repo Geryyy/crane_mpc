@@ -45,8 +45,10 @@ built up (`chain_step_flow`; slew +: 2.69 mrad/s, 18 Nov outside the set-downs).
 holds a median over the build-up there, which the band then counts again.
 `--act-psi-key`: the --act-map tables (fitted behind Psi_1118) read at the 11-18 command that gives
 the day's setpoint, u -> Psi_1118^-1(Psi_day(u)), on the axes whose Psi differs (slew, telescope).
-`map_edge` (`--act-params`): per axis (+, -) the |u| below which the map delivers 0. `chain_hyst_top`:
-sp above which the chain has no hysteresis. `--boom-i`: the JTC boom integral gain (run_wall).
+`map_edge` (`--act-params`): per axis (+, -) the |u| below which the map delivers 0.
+`chain_hyst_top`: sp above which the chain has no hysteresis. `chain_dead_open`: axes whose dead
+time delays opening only (|sp| rising); closing is not delayed. `--boom-i`: the JTC boom integral
+gain (run_wall).
 `--act-descent`: boom lowering with a block in the jaws (`observe_load`, run_wall only) in place of
 the load-blind map row, and a boom lag; `descent`, attribution/descent. The in-air law holds while
 the block lands: the field's landing rate is a closed-loop reading the rigid contact here stalls on.
@@ -85,7 +87,7 @@ DEFAULTS = {
     "breakaway_positive": {"sw": 0.0, "sa": 0.0, "ro": 0.0115},
     "breakaway_negative": {"sw": 0.0016, "sa": 0.0097, "ro": 0.0},
     "release": {"sw": 0.0005, "sa": 0.0005, "ro": 0.0005},  # |u| rad/s (m/s) below which it sticks
-    "map_edge": {},  # axis: (+, -) |u| below which the map delivers 0, linear to its first bin; null as is
+    "map_edge": {},  # axis: (+, -) |u| below which the map is 0, linear to its first bin; null as is
 }
 CHAIN = {
     # H x1e3: |sp| -> |v| rad/s (m/s telescope), per axis and direction
@@ -130,6 +132,7 @@ CHAIN = {
     "chain_lag_s": {"sw": 0.10, "ha": 0.15, "ka": 0.10, "sa": 0.06, "ro": 0.15},  # after H
     "chain_hyst": {"sw": (1.0, 7.0)},  # sp x1e3 (+, -), falling vs rising; 11-18 step-region travel
     "chain_hyst_top": {},  # axis: sp x1e3 above which the reach is |sp| (no hysteresis)
+    "chain_dead_open": [],  # axes whose dead time delays opening only; closing follows sp at once
     # (+, -) (sp, v) x1e3; slew - (6.5, 1.5), the -theta1 build-up flow, drifts the replay
     "chain_floor": {"ha": (None, (0.0, 3.5))},
     "chain_band": {"sw": (1654.0, 1183.0), "sa": (10330.0, 10330.0)},  # N m (N) to move +, -
@@ -441,6 +444,7 @@ class Chain:
         self.hyst = np.array([np.zeros(2) if on["hyst"] is None else 1e-3 * np.multiply(
             on["hyst"], p["chain_hyst"].get(a, 0.0)) for a in AXES])  # (+, -)
         self.hyst_top = 1e-3 * np.array([p["chain_hyst_top"].get(a, np.inf) for a in AXES])
+        self.dead_open = [AXES.index(a) for a in p["chain_dead_open"]]
         self.lost = np.zeros((n, 2))  # travel taken up before the joint moves, +, -
         self.relax = np.zeros(n)  # 1/s
         for i, a in enumerate(AXES):
@@ -526,7 +530,10 @@ class Chain:
 
     def command(self, u) -> np.ndarray:
         u = np.asarray(u, float).reshape(len(AXES))
-        sp = self.delay(self.sp(u))
+        now = self.sp(u)
+        sp = self.delay(now)
+        for i in self.dead_open:
+            sp[i] = np.sign(sp[i]) * min(abs(sp[i]), abs(now[i])) if sp[i] * now[i] > 0.0 else 0.0
         target = np.empty(len(AXES))
         self.reach[np.sign(sp) != self.side] = 0.0  # through closed: rising again
         self.side = np.sign(sp)
