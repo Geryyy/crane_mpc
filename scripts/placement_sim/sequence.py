@@ -143,12 +143,14 @@ class Sequence:
 
     # --- the place subtree ---------------------------------------------------
 
-    def place(self, block, T, yaw, A, ref=None):
+    def place(self, block, T, yaw, A, ref=None, hold=(0.0, 0.0)):
         """Place `block` at T (K0 xyz) with block yaw `yaw` via approach A (xy). Returns events.
 
-        ref: (block id, refined K0 pose) the target was set relative to, or None.
+        ref: (block id, refined K0 pose) the target was set relative to, or None. hold: K0 xy the
+        block moves when the jaws open after a landed stroke (contact hold-off).
         """
         self.T, self.A = np.asarray(T, float), np.asarray(A, float)[:2]
+        self.hold = np.asarray(hold, float)
         self.ref = None if ref is None else (ref[0], np.asarray(ref[1], float))
         R = self.w.fk_tcp()[1]
         now = np.arctan2(R[1, 1], R[0, 1])  # phi_tool: jaw (TCP y) heading
@@ -243,7 +245,7 @@ class Sequence:
             state = self.stroke()
         if state != "landed":
             raise PlaceFailed(f"stroke {state}")
-        self.release()
+        self.release(self.hold)
 
     def pickup_offset(self):
         """Grasp offset at pickup, lidar - FK TCP, in the radial/tangential frame.
@@ -332,12 +334,10 @@ class Sequence:
         self.lift(loaded=True)
         raise PlaceFailed("early contact off target")
 
-    def release(self):
+    def release(self, hold=(0.0, 0.0)):
         self.phase("release")
         self.ev["t_release"] = self.w.t
-        face = self.A - self.T[:2]  # course start, bridge: none
-        hold = getattr(self.o, "release_along", 0.0) if np.hypot(*face) >= 0.01 else 0.0
-        self.w.release(self.o.release_shift, hold * face / max(np.hypot(*face), 1e-9))
+        self.w.release(self.o.release_shift, hold)
         self.run(JAWS_S)
         self.lift(loaded=False)
         self.phase("refine")

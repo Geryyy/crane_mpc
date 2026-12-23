@@ -8,6 +8,7 @@ Per model of the sub-models the gate does not pin down (slew hysteresis x jaw oc
     ./study.py A --model h17_o1 --seed0 20               # lever set of A on fresh seeds
     ./study.py E --model h17_o1 --seed0 20               # A cells on the 11-16 config
     ./study.py C --cells absplace_tip_dep --seeds 1 --plans wall_2_1_d45 --workers 1   # smoke
+    ./study.py S --cells deployed,LKACBG,Kel --seed0 20 --extra "--pickup-shift scan"   # sources
     ./study.py --list
 
 Default cells: LEVERS (v6); any ACT / PERC / MODE cell by --cells. A cell adds or replaces flags.
@@ -23,7 +24,6 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from itertools import combinations
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -177,11 +177,14 @@ MODE = {
     ],  # plan targets, FK + pickup grasp offset, no loop
     "scan": ["--measure", "relative"],  # one-scan relative: frame errors cancel
 }
-SOURCES = {  # source group -> parts -> flags that idealise it (attribution/sim_design.md 2)
+SOURCES = {  # source group -> parts -> flags that idealise it
     "L": {"cloud": PERC["noise0"], "cal": scales(angle_scale=0, mount=0)},  # lidar
     "K": {
-        "enc": scales(encoder_scale=0, direction=0, fk_chain=0),
-        "el": ["--elastic", "elastic_stub"],
+        "enc": scales(encoder_scale=0, direction=0),  # slew encoder scale, backlash
+        "el": [*scales(fk_chain=0), "--elastic", "elastic_stub"],  # rigid FK true, tip zero, hang
+        "gain": ["--elastic-scale", "gain=0"],  # elastic terms alone, no-op under the stub
+        "self": ["--elastic-scale", "self_weight=0"],
+        "load": ["--elastic-scale", "payload=0"],
     },  # kinematics, elasticity
     "A": {"sw": [], "ax": []},  # slew chain, boom..rotator maps -> C3 as fitted, by flags()
     "C": {"": ACT["creep0"]},  # creep, kept on C3
@@ -193,6 +196,8 @@ SOURCES = {  # source group -> parts -> flags that idealise it (attribution/sim_
 }
 ADDED = {  # S cells that add a source to deployed
     "tilt": ["--truck-roll", "-0.0195"],  # 18 Nov static roll, field_forensics (b); pitch pending
+    "hold18": ["--release-along", "0.018"],  # field mean pitch 0.930 m, sim 0.912
+    "hold30": ["--release-along", "0.030"],  # field max pitch 0.942 m (run2)
 }
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],
@@ -207,11 +212,13 @@ LEVERS = {  # v6 default cells
 
 
 def source_cell(name):
-    """S cell: 'deployed', or the groups / parts idealised, e.g. 'LK', 'Kel', 'LKACBG'."""
+    """S cell 'deployed' or the groups / parts idealised, in SOURCES order: LK, LcalKel, LKACBG."""
     tokens = re.findall(r"([LKACBG])([a-z]*)", name) if name != "deployed" else []
-    if "".join(g + p for g, p in tokens) != name.replace("deployed", "") or any(
-        p and p not in SOURCES[g] for g, p in tokens
-    ):
+    order = [(g, p) for g in SOURCES for p in ("", *SOURCES[g])]
+    idx = [order.index(t) if t in order else -1 for t in tokens]
+    spelled = name == "deployed" or "".join(g + p for g, p in tokens) == name
+    whole_and_part = any((g, "") in tokens for g, p in tokens if p)
+    if not spelled or -1 in idx or idx != sorted(set(idx)) or whole_and_part:
         return None
     ideal = {(g, q) for g, p in tokens for q in SOURCES[g] if p in ("", q)}
     extra = [f for g, parts in SOURCES.items() for q, fl in parts.items() if (g, q) in ideal
@@ -220,7 +227,7 @@ def source_cell(name):
 
 
 def cells(study):
-    """Cell name -> (actuation flags or None for plain C3, extra flags)."""
+    """Cell name -> (actuation flags or None for plain C3, extra flags[, slew, axes as flags()])."""
     if study == "G":
         return {"g1118": (ACT["deployed"], []), "g1116": (ACT["deployed"], DAY_1116)}
     if study == "A":
@@ -240,10 +247,8 @@ def cells(study):
         return {k: (ACT[k], DAY_1116) for k in ACT}
     if study == "D":
         return {"ideal": (None, PERC["off"]), "act_ideal": (None, [])}  # act_ideal: C3 only, perception kept
-    if study == "S":  # any source_cell name runs; these are listed
-        names = ["deployed"] + ["".join(c) for k in range(1, 7) for c in combinations("LKACBG", k)]
-        names += [g + p for g in SOURCES for p in SOURCES[g] if p]
-        return {n: source_cell(n) for n in names} | {k: ([], v) for k, v in ADDED.items()}
+    if study == "S":  # any source_cell name runs, main() parses it
+        return {n: source_cell(n) for n in LEVERS["S"]} | {k: ([], v) for k, v in ADDED.items()}
     raise SystemExit(f"unknown study {study}")
 
 

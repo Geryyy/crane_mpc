@@ -149,7 +149,7 @@ def arguments(argv):
         "--release-along",
         type=float,
         default=0.0,
-        help="m away from the face a block was set against when the jaws open (contact hold-off)",
+        help="m off the face a neighbour was set against, as the jaws open (contact hold-off)",
     )
     parser.add_argument(
         "--in-air-exit",
@@ -308,7 +308,11 @@ def main(argv=None) -> int:
         )
         first = len(world.log)
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
-        ev = seq.place(block, T, yaw, A, ref and (blocks[slots.index(ref)], refined[ref]))
+        away = W.to_k0(A_w) - T[:2]  # off the face the block is set against; start, bridge: 0
+        hold = options.release_along * away / max(np.hypot(*away), 1e-9) * (np.hypot(*away) > 0.01)
+        ev = seq.place(
+            block, T, yaw, A, ref and (blocks[slots.index(ref)], refined[ref]), hold
+        )
         row = {
             "plan": options.plan,
             "seed": options.seed,

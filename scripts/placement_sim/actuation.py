@@ -248,7 +248,8 @@ class Actuation:
             }
         delay = np.zeros(len(AXES))
         if chain_on(options) or options.act_delay is not None:  # chain_options took C3's out
-            delay[:] = inner.fit.dead_time_s if options.dead_time is None else options.dead_time
+            fit = getattr(inner, "fit", None) or inner.c3.fit  # --plant hyd: under .c3
+            delay[:] = fit.dead_time_s if options.dead_time is None else options.dead_time
         if options.act_delay is not None:
             delay = np.where(on, options.act_delay * np.array([p["dead_time_s"][a] for a in AXES]),
                              delay)

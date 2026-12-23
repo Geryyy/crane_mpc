@@ -475,3 +475,32 @@ along the hidden axes, so its error is FK's, which no single scan cancels, and a
 the same lidar already cancels the constant frame errors, so one scan adds nothing over the deployed
 relative targets. Not modelled: the open gripper over the placed block at the refine (the occluder
 goes at release), which flatters the tip's refine of c0_b0.
+
+## Source attribution (study S, feat/attribution)
+
+    ./study.py S --model h17_o1 --seed0 20 --extra "--pickup-shift scan"     # S1 screen, 22 cells
+    ./study.py S --cells LKACBG,AC,LcalKel,tilt,hold18 --list
+
+A cell names the source groups it idealises, in this order; `deployed` idealises none and has
+A/deployed's flags (test_study.py), so v7 A/deployed, B/bias0 (= S/B) and A/creep0 (= S/C) carry over.
+Any spelling in order runs (`LcalKel`), a group alone takes all its parts:
+
+| group | parts | idealised by |
+|---|---|---|
+| L lidar | cloud, cal | noise, sampling, distortion, merge = 0; angle_scale, mount = 0 |
+| K kinematics, elasticity | enc, el (gain, self, load) | encoder_scale, direction = 0; fk_chain = 0 + `--elastic elastic_stub` (rigid FK true: also tip zero 17.4 mrad and hang 1.015 -> 1.05 m); `--elastic-scale gain\|self_weight\|payload=0` alone |
+| A actuation | sw, ax | slew chain -> C3 as fitted; boom..rotator `--act-*` -> C3 as fitted; both: D/act_ideal's plant |
+| C creep | | `--chain-creep 0` |
+| B in-hand bias | | `--in-hand-bias 0` |
+| G grasp | yaw, tilt | grasp yaw mean and sd 0; tilt sd 0 |
+
+Added sources: `tilt` (`--truck-roll -0.0195`, 18 Nov; pitch pending), `hold18` / `hold30`
+(`--release-along`, field mean / max pitch). New flags, off by default:
+- `--chain-creep` acts on whatever drives the slew (chain, `--act-*` layer, plain C3), no longer only
+  inside the chain, so A idealised keeps C.
+- `--act-axes AX,AX`: axes the `--act-*` layer drives; an axis neither it nor the chain drives is C3
+  with C3's own dead time (before, an axis left out under the chain lost its 60 ms).
+- `--in-air-exit M` (`sequence.WITHIN`, 0.03), `--elastic-scale TERM=S`, `--truck-roll` /
+  `--truck-pitch RAD` (gravity in K0 as `passive.gravity`; the ground stays K0's plane, i.e. a truck
+  parallel to a sloped yard), `--release-along M` (neighbour moved off the face it was set against
+  when the jaws open after a landed stroke; course start and bridge none).
