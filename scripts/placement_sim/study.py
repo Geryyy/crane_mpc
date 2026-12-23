@@ -207,7 +207,9 @@ ADDED = {  # S cells that add a source to deployed
     "mech": [*MECH, "--release-along", "0.019"],  # digital-twin candidate; hold-off as calibrated
     "mech_psi1116": [*MECH, "--chain-psi", "1116"],  # no Psi step: no creep
     "mech1116": [*VALVE, "--act-descent", "--truck-roll", "-0.0173", "--truck-pitch", "-0.0158",
-                 "--release-along", "0.019", *DAY_1116],  # transfer day, nothing fitted on it
+                 "--release-along", "0.019", *DAY_1116[:4]],  # transfer: 11-18 valve, 11-16 Psi
+    "mech1116db": [*ACT["creep0"], "--act-descent", "--truck-roll", "-0.0173", "--truck-pitch",
+                   "-0.0158", "--release-along", "0.019", *DAY_1116],  # 11-16 valve edges
 }
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],

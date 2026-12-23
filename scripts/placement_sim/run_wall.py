@@ -334,10 +334,10 @@ def main(argv=None) -> int:
             "target_z": T_w[2],
         }
         row.update(budget(ev, world.log[first:], T, yaw, A, u))
-        if options.trace and "t_lo" in ev and ev["steps"]:
+        if options.trace and "t_stroke" in ev and "t_lo" in ev:
             log = np.asarray(world.log[first:])
             trace[f"{slot}_log"] = log[log[:, 0] >= ev["steps"][-1]["t"]].astype(np.float32)
-            trace[f"{slot}_ev"] = np.r_[seq.cmds[-1][0], ev["t_lo"], ev.get("t_release", np.nan),
+            trace[f"{slot}_ev"] = np.r_[ev["t_stroke"], ev["t_lo"], ev.get("t_release", np.nan),
                                         T, u]
         if "refine" in ev:
             R = refined[slot] = ev["refine"]

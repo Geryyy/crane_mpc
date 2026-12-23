@@ -259,13 +259,14 @@ class Sequence:
         g = radial(tcp) @ (meas[:2] - tcp)
         self.ev["g_lift"] = g + self.bias
         mode = getattr(self.o, "pickup_shift", None)
-        if mode:
-            g = g - (1 - np.array(PICKUP_MOVES[mode])) * self.shift  # the misread part
+        misread = 1 - np.array(PICKUP_MOVES.get(mode, (1, 1)))
+        if misread.any():
+            g = g - misread * self.shift
         self.ev["g_pick"] = g
         return g
 
     def move_in_jaws(self, A):
-        """`--pickup-shift motion | mixed`: the block moves by its part of the shift (rad/tan at A)."""
+        """`--pickup-shift motion | mixed`: the block moves by its part of the shift (at A)."""
         moves = PICKUP_MOVES.get(getattr(self.o, "pickup_shift", None), (0, 0))
         if any(moves):
             self.w.shift_in_jaws(radial(A).T @ (moves * self.shift))
@@ -321,6 +322,7 @@ class Sequence:
         if traj is None:
             raise PlaceFailed("stroke IK")
         self.cmds.append((self.w.t, self.dz.copy()))
+        self.ev["t_stroke"] = self.w.t
         state = self.execute(
             traj, LoadOff(T[2], max_above=0.10, floor=0.25), linger=10.0
         )
