@@ -199,6 +199,61 @@ VALVE = ["--chain-step-flow", *ACT["creep0"]]  # slew creep from the valve, inje
 MECH = [*VALVE, "--act-descent", *TILT]
 MECH_1116 = [*VALVE, "--act-descent", "--truck-roll", "-0.0173", "--truck-pitch", "-0.0158",
              "--release-along", "0.019"]  # nothing fitted on 11-16; its deadband edges left out
+TUNED = {  # attribution/tune_act, fitted on 11-18 open-loop replays only
+    "chain_hyst_top": {"sw": 20.0},  # hysteresis seen in the step region only
+    "chain_dead_open": ["sw"],  # starts late, stops on time
+    "chain_dead_time_s": {"sw": 0.05},
+    "chain_lag_s": {"sw": 0.20},
+    "descent": {  # plateau 6.8 mrad/s below 9.5; dfit.py
+        "crawl": 0.0095, "slope": 0.0, "offset": 0.0068, "fade": 0.0016, "lag_s": 0.12,
+        "speed": (0.0095, 0.010, 0.020, 0.0325, 0.05, 0.075, 0.11),
+        "gain": (0.716, 1.285, 1.014, 1.225, 1.004, 0.945, 1.10),
+    },
+    "map_edge": {"ka": (0.0022, None)},  # arm out: crane 0 below 2.2 mrad/s
+    "sa+": (
+        (
+            0.0, 5.3285, 8.3266, 10.848, 12.219, 17.459, 23.015, 46.03, 69.045, 92.06, 125.44,
+            229.13, 271.75, 552.36
+        ),
+        (
+            0.0, 0.0, 11.04, 17.387, 18.847, 22.837, 23.603, 38.023, 49.445, 56.163, 60.946, 89.127,
+            108.36, 239.82
+        ),
+    ),
+    "sa-": (
+        (
+            0.0, 1.775, 2.4948, 4.4798, 8.6642, 12.754, 18.823, 26.558, 39.183, 61.755, 81.18,
+            108.24, 183.57, 324.72, 541.2
+        ),
+        (
+            0.0, 0.0878, 14.943, 26.142, 35.212, 43.315, 50.159, 58.193, 79.792, 100.66, 112.0,
+            129.14, 168.97, 214.75, 317.71
+        ),
+    ),
+}
+H18 = {  # slew H from 11-18 windows, campaign in the bins 11-18 lacks; h18.py
+    "sw+": (
+        (
+            0.0, 13.747, 17.562, 21.846, 27.872, 46.428, 68.972, 76.394, 136.99, 211.61, 274.08,
+            592.79
+        ),
+        (
+            0.0, 1.3109, 4.0195, 10.774, 15.337, 33.839, 60.641, 69.465, 113.71, 177.74, 238.89,
+            498.82
+        ),
+    ),
+    "sw-": (
+        (
+            0.0, 6.9319, 7.3486, 9.7526, 12.447, 16.499, 25.0, 31.078, 39.596, 55.737, 85.949,
+            118.74, 182.86, 327.75, 597.13
+        ),
+        (
+            0.0, 0.0018, 0.2296, 0.3806, 0.6405, 9.8735, 20.713, 31.977, 36.585, 49.75, 78.766,
+            98.131, 161.77, 287.81, 526.65
+        ),
+    ),
+}
+TUNE = ["--chain-axes", "sw,sa", "--boom-i", "0.05"]  # telescope on the chain: the day's Psi, H18
 ADDED = {  # S cells that add a source to deployed
     "tilt": TILT,
     "hold18": ["--release-along", "0.018"],  # field mean pitch 0.930 m, sim 0.912
@@ -211,6 +266,12 @@ ADDED = {  # S cells that add a source to deployed
     "mech1116T": [*MECH_1116, *DAY_1116[:4]],  # transfer day on the 11-18 lidar TF
     "mech1116": [*MECH_1116, "--lidar-tf-nominal", *DAY_1116[:4]],  # transfer: 11-16 Psi, tilt, TF
     "mech1116e": [*ACT["creep0"], *MECH_1116[3:], "--lidar-tf-nominal", *DAY_1116],  # + 11-16 valve edges
+    "mech_bi": [*MECH, "--release-along", "0.019", "--boom-i", "0.05"],  # boom i as on the crane
+    "tuned": [*MECH, "--release-along", "0.019", *TUNE, "--act-params", json.dumps(TUNED)],
+    "tuned18": [*MECH, "--release-along", "0.019", *TUNE,
+                "--act-params", json.dumps({**TUNED, **H18})],
+    "tuned1116": [*MECH_1116, "--lidar-tf-nominal", *DAY_1116[:4], *TUNE,
+                  "--act-params", json.dumps({**TUNED, **H18})],  # held out: nothing fitted on 11-16
 }
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],
@@ -273,6 +334,10 @@ def flags(model, act, extra, slew=True, axes=True):
         "chain_creep": {"sw": [1e-3 * x for x in CREEP[h]]},
         "chain_hyst": {"sw": HYST[h]},
     }
+    if act is not None and "--act-params" in extra:  # one --act-params: the cell's merged in
+        i = extra.index("--act-params")
+        params.update(json.loads(extra[i + 1]))
+        extra = extra[:i] + extra[i + 2:]
     chain = (CHAIN if slew else ["--chain-creep"]) + ["--act-params", json.dumps(params)]
     chain += (EMPIRICAL + ([] if slew else ["--act-axes", "ha,ka,sa,ro"])) if axes else []
     return world + ([] if act is None else chain + act) + extra
