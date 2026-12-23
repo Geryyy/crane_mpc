@@ -376,6 +376,8 @@ class World:
         self.chain.actuator = actuation.wrap(
             self.chain.actuator, self.options, self.model.opt.timestep
         )
+        if getattr(self.options, "boom_i", None) is not None:
+            self.chain.loop._i[1] = self.options.boom_i  # crane 16/18 Nov: 0.05, yaml 0.1
         self.chain.actuator.reset(tau=p.h_eff)
         self.track = Track.hold(self.t, q[PLANNED])
         self._elastic()

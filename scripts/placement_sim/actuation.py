@@ -43,6 +43,10 @@ fitted, its dead time kept.
 `--chain-step-flow`: H at the Psi step level set to the flow measured there once the pressure has
 built up (`chain_step_flow`; slew +: 2.69 mrad/s, 18 Nov outside the set-downs). The pooled table
 holds a median over the build-up there, which the band then counts again.
+`--act-psi-key`: the --act-map tables (fitted behind Psi_1118) read at the 11-18 command that gives
+the day's setpoint, u -> Psi_1118^-1(Psi_day(u)), on the axes whose Psi differs (slew, telescope).
+`map_edge` (`--act-params`): per axis (+, -) the |u| below which the map delivers 0. `chain_hyst_top`:
+sp above which the chain has no hysteresis. `--boom-i`: the JTC boom integral gain (run_wall).
 `--act-descent`: boom lowering with a block in the jaws (`observe_load`, run_wall only) in place of
 the load-blind map row, and a boom lag; `descent`, attribution/descent. The in-air law holds while
 the block lands: the field's landing rate is a closed-loop reading the rigid contact here stalls on.
@@ -81,6 +85,7 @@ DEFAULTS = {
     "breakaway_positive": {"sw": 0.0, "sa": 0.0, "ro": 0.0115},
     "breakaway_negative": {"sw": 0.0016, "sa": 0.0097, "ro": 0.0},
     "release": {"sw": 0.0005, "sa": 0.0005, "ro": 0.0005},  # |u| rad/s (m/s) below which it sticks
+    "map_edge": {},  # axis: (+, -) |u| below which the map delivers 0, linear to its first bin; null as is
 }
 CHAIN = {
     # H x1e3: |sp| -> |v| rad/s (m/s telescope), per axis and direction
@@ -124,6 +129,7 @@ CHAIN = {
     "chain_dead_time_s": {"sw": 0.10, "ha": 0.05, "ka": 0.0, "sa": 0.12, "ro": 0.09},  # on sp
     "chain_lag_s": {"sw": 0.10, "ha": 0.15, "ka": 0.10, "sa": 0.06, "ro": 0.15},  # after H
     "chain_hyst": {"sw": (1.0, 7.0)},  # sp x1e3 (+, -), falling vs rising; 11-18 step-region travel
+    "chain_hyst_top": {},  # axis: sp x1e3 above which the reach is |sp| (no hysteresis)
     # (+, -) (sp, v) x1e3; slew - (6.5, 1.5), the -theta1 build-up flow, drifts the replay
     "chain_floor": {"ha": (None, (0.0, 3.5))},
     "chain_band": {"sw": (1654.0, 1183.0), "sa": (10330.0, 10330.0)},  # N m (N) to move +, -
@@ -173,6 +179,10 @@ def add_arguments(parser) -> None:
                        help="boom lowering by carried load (two crawl regimes), boom lag")
     group.add_argument("--chain-step-flow", action="store_true",
                        help="H at the Psi step = the built-up flow measured there")
+    group.add_argument("--act-psi-key", action="store_true",
+                       help="--act-map on the day's Psi: u -> Psi_1118^-1(Psi_day(u)) on sw, sa")
+    group.add_argument("--boom-i", type=float, default=None, metavar="GAIN",
+                       help="boom integral gain of the JTC; default velocity_loop.yaml")
     group.add_argument("--chain-psi", choices=("1118", "1116"), default="1118")
     group.add_argument("--chain-psi-step", type=_sides, default=None, metavar="S[,S-]",
                        help="Psi step at u = 0+ = S x the scaled H edge; default deployed")
@@ -201,7 +211,10 @@ def parameters(options) -> dict:
     if source:
         text = source if source.lstrip().startswith("{") else open(source).read()
         for key, value in json.loads(text).items():
-            params[key].update(value)
+            if isinstance(params[key], dict):
+                params[key].update(value)
+            else:
+                params[key] = value  # an H row: (sp, v) x1e3
     return params
 
 
@@ -269,6 +282,25 @@ class Actuation:
                 * (np.array([p[f"map_{side}"][a] for a in AXES], float) - 1.0)
                 for side in ("positive", "negative")
             }
+            self.knots = {side: [(np.array(MAP_SPEED), g) for g in self.gain[side]]
+                          for side in self.gain}
+            for a, edges in p["map_edge"].items():
+                i = AXES.index(a)
+                for side, edge in zip(("positive", "negative"), edges):
+                    if edge is not None and on[i]:
+                        x, y = self.knots[side][i]
+                        self.knots[side][i] = (np.r_[0.0, edge, x], np.r_[0.0, 0.0, y])
+        self.key = {}  # axis -> per side (sp on the day's Psi -> u on Psi_1118)
+        if getattr(options, "act_psi_key", False) and options.chain_psi == "1116":
+            grid = np.r_[0.0, np.geomspace(1e-9, 1.0, 1500)]
+            chained = chain_axes(options) if chain_on(options) else np.zeros(len(AXES), bool)
+            for a in psi.PSI_1116:
+                if on[AXES.index(a)] and not chained[AXES.index(a)]:
+                    sides = []
+                    for sg in (1.0, -1.0):
+                        sp = np.maximum.accumulate(np.abs(psi.psi(a, sg * grid)))
+                        sides.append((sp, grid))
+                    self.key[AXES.index(a)] = sides
         delay = np.zeros(len(AXES))
         if chain_on(options) or options.act_delay is not None:  # chain_options took C3's out
             fit = getattr(inner, "fit", None) or inner.c3.fit  # --plant hyd: under .c3
@@ -316,11 +348,16 @@ class Actuation:
             return u
         if self._last is not None and np.array_equal(u, self._last[0]):
             return self._last[1]  # u is held over the control tick
+        v = u.copy()
+        for i, sides in self.key.items():
+            sp, grid = sides[int(u[i] < 0.0)]
+            day = abs(psi.psi(AXES[i], u[i], table=psi.PSI_1116))
+            v[i] = np.sign(u[i]) * np.interp(day, sp, grid)  # the 11-18 command with that sp
         gain = np.empty(len(AXES))
         for i in range(len(AXES)):
-            table = self.gain["positive" if u[i] >= 0.0 else "negative"][i]
-            gain[i] = np.interp(abs(u[i]), MAP_SPEED, table)
-        self._last = (u.copy(), gain * u)
+            x, table = self.knots["positive" if v[i] >= 0.0 else "negative"][i]
+            gain[i] = np.interp(abs(v[i]), x, table)
+        self._last = (u.copy(), gain * v)
         return self._last[1]
 
     def delay(self, u) -> np.ndarray:
@@ -403,6 +440,7 @@ class Chain:
             raise SystemExit("--chain-deadband: 0 <= scale < 2")
         self.hyst = np.array([np.zeros(2) if on["hyst"] is None else 1e-3 * np.multiply(
             on["hyst"], p["chain_hyst"].get(a, 0.0)) for a in AXES])  # (+, -)
+        self.hyst_top = 1e-3 * np.array([p["chain_hyst_top"].get(a, np.inf) for a in AXES])
         self.lost = np.zeros((n, 2))  # travel taken up before the joint moves, +, -
         self.relax = np.zeros(n)  # 1/s
         for i, a in enumerate(AXES):
@@ -495,6 +533,8 @@ class Chain:
         for i in range(len(AXES)):
             mag = abs(sp[i])
             self.reach[i] = min(max(self.reach[i], mag), mag + self.hyst[i, int(sp[i] < 0)])
+            if mag > self.hyst_top[i]:
+                self.reach[i] = mag
             target[i] = self.H(i, sp[i], self.reach[i])
         self.v += self.alpha * (target - self.v)
         out = self.v.copy()
