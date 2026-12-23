@@ -44,7 +44,7 @@ fitted, its dead time kept.
 built up (`chain_step_flow`; slew +: 2.69 mrad/s, 18 Nov outside the set-downs). The pooled table
 holds a median over the build-up there, which the band then counts again.
 `--act-descent`: boom lowering with a block in the jaws by the carried share (`observe_load`,
-run_wall only) in place of the load-blind map row, and a boom lag; `DESCENT`, attribution/descent.
+run_wall only) in place of the load-blind map row, and a boom lag; `descent`, attribution/descent.
 """
 
 import argparse
@@ -132,17 +132,17 @@ CHAIN = {
     "chain_creep": {"sw": (2.1e-4, 2.1e-4)},  # rad/s +theta1, (mean, sd over placements)
     "chain_p_A": {"ha": 160.0},  # bar, boom p_A when the segment has none
     "chain_step_flow": {"sw": ((13.73, 2.69), None)},  # (+, -) (sp, v) x1e3; creep/field_rates.py
-}
-DESCENT = {  # boom lowering, block carried; rad/s; descent/profile_out.txt, gain_out.txt
-    "crawl": 0.010,  # |u| below: the two crawl laws
-    "slope": 1.1,
-    "offset": 0.005,
-    "fade": 0.0005,  # |u| the offset comes in over: full at u -0.8 mrad/s in the field; a choice
-    "landing": (0.0022, 0.003),  # dq, |u| it is reached at
-    "share": 0.8,  # carried share below which the block is landing
-    "speed": (0.010, 0.020, 0.0325, 0.05, 0.075, 0.11),  # |u| -> gain; 0.11 up: the map's
-    "gain": (1.6, 1.33, 1.33, 1.25, 1.25, 1.10),  # 1.6: joins the crawl law, 10-20 has no data
-    "lag_s": 0.21,  # dead time and C3 give 0.19 s (step response): 0.40 s in all
+    "descent": {  # boom lowering, block carried; rad/s; descent/profile_out.txt, gain_out.txt
+        "crawl": 0.010,  # |u| below: the two crawl laws
+        "slope": 1.1,
+        "offset": 0.005,
+        "fade": 0.0005,  # |u| the offset comes in over: full at u -0.8 mrad/s in the field; a choice
+        "landing": (0.0022, 0.003),  # dq, |u| it is reached at
+        "share": 0.8,  # carried share below which the block is landing
+        "speed": (0.010, 0.020, 0.0325, 0.05, 0.075, 0.11),  # |u| -> gain; 0.11 up: the map's
+        "gain": (1.6, 1.33, 1.33, 1.25, 1.25, 1.10),  # 1.6: joins the crawl law, 10-20 has no data
+        "lag_s": 0.21,  # dead time and C3 give 0.19 s (step response): 0.40 s in all
+    },
 }
 DEFAULTS.update(CHAIN)
 EDGE_V = 0.002  # rad/s (m/s): H deadband edge = sp where H reaches this
@@ -285,7 +285,7 @@ class Actuation:
         self.th_pos = s * np.array([p["breakaway_positive"].get(a) or 0.0 for a in AXES])
         self.th_neg = s * np.array([p["breakaway_negative"].get(a) or 0.0 for a in AXES])
         self.release = np.array([p["release"].get(a, nan) for a in AXES])
-        self.descent = getattr(options, "act_descent", False)
+        self.descent = p["descent"] if getattr(options, "act_descent", False) else None
         self.share = None  # carried share of the payload; None: jaws empty
         self.reset()
 
@@ -297,7 +297,7 @@ class Actuation:
 
     def lowering(self, u) -> float:
         """Delivered boom velocity for u < 0 with a block in the jaws."""
-        d, s = DESCENT, -u
+        d, s = self.descent, -u
         if self.share < d["share"]:  # field u -3..-8 only; held beyond
             return -d["landing"][0] * min(1.0, s / d["landing"][1])
         if s >= d["crawl"]:
@@ -349,13 +349,13 @@ class Actuation:
 
     def command(self, u) -> np.ndarray:
         u = np.asarray(u, float).reshape(len(AXES))
-        if not self.descent:
+        if self.descent is None:
             return self.stick(self.delay(self.shape(u)))
         out = self.shape(u).copy()
         if self.share is not None and u[HA] < 0.0:
             out[HA] = self.lowering(u[HA])
         out = self.delay(out)
-        self.boom += (1.0 - np.exp(-self.dt / DESCENT["lag_s"])) * (out[HA] - self.boom)
+        self.boom += (1.0 - np.exp(-self.dt / self.descent["lag_s"])) * (out[HA] - self.boom)
         out[HA] = self.boom
         return self.stick(out)
 
