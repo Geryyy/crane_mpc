@@ -1,0 +1,251 @@
+{
+ "what": "tune_act round 2: joint fit of the touched actuation parameters on the 18 Nov closed-loop phase replay. Executed by records/analysis_2026-11-18/attribution/tune_act/cfit.py, which reads this file. Committed before any fit evaluation.",
+ "data": {
+  "fit": "18 Nov replay segments (12 placements, 5 recording bags), ~/cbs_attr_replay/seg/18_*.npz",
+  "held_out": "16 Nov: not used to fit or choose. Evaluated once, on the frozen candidate named by its commit; every 16 Nov evaluation is logged in tune_act/README.md."
+ },
+ "replay": "fidelity.py closed_phase: each phase restarted at the recorded state; recorded reference into the deployed velocity loop, boom integral gain 0.05; plant = fidelity.base(axes, act) + MECH (chain-step-flow, act-descent, truck-tilt)",
+ "objective": {
+  "cells": "4 phases (transfer, in-air correction, level entry, lowering in the air) x 4 axes (slew, boom, arm, telescope)",
+  "R": "per cell: RMS over the 12 placements of the phase end error, mm at the block (mean of the last 10 samples of (simulated - recorded) x lever, as score.py)",
+  "J": "sum over cells of R / s + regression_weight x sum over cells of max(0, R - R_mech) / s, s = max(R_mech, scale_floor_mm)",
+  "reference": "mech (fidelity.py config mech)",
+  "reference_file": "mech.18c.npz",
+  "scale_floor_mm": 3.0,
+  "regression_weight": 3.0,
+  "infeasible": 1000.0
+ },
+ "fixed": {
+  "boom_integral_gain": 0.05,
+  "slew_H": {
+   "sw+": [
+    [
+     0.0,
+     13.747,
+     17.562,
+     21.846,
+     27.872,
+     46.428,
+     68.972,
+     76.394,
+     136.99,
+     211.61,
+     274.08,
+     592.79
+    ],
+    [
+     0.0,
+     1.3109,
+     4.0195,
+     10.774,
+     15.337,
+     33.839,
+     60.641,
+     69.465,
+     113.71,
+     177.74,
+     238.89,
+     498.82
+    ]
+   ],
+   "sw-": [
+    [
+     0.0,
+     6.9319,
+     7.3486,
+     9.7526,
+     12.447,
+     16.499,
+     25.0,
+     31.078,
+     39.596,
+     55.737,
+     85.949,
+     118.74,
+     182.86,
+     327.75,
+     597.13
+    ],
+    [
+     0.0,
+     0.0018,
+     0.2296,
+     0.3806,
+     0.6405,
+     9.8735,
+     20.713,
+     31.977,
+     36.585,
+     49.75,
+     78.766,
+     98.131,
+     161.77,
+     287.81,
+     526.65
+    ]
+   ]
+  },
+  "telescope_H": {
+   "sa+": [
+    [
+     0.0,
+     5.3285,
+     8.3266,
+     10.848,
+     12.219,
+     17.459,
+     23.015,
+     46.03,
+     69.045,
+     92.06,
+     125.44,
+     229.13,
+     271.75,
+     552.36
+    ],
+    [
+     0.0,
+     0.0,
+     11.04,
+     17.387,
+     18.847,
+     22.837,
+     23.603,
+     38.023,
+     49.445,
+     56.163,
+     60.946,
+     89.127,
+     108.36,
+     239.82
+    ]
+   ],
+   "sa-": [
+    [
+     0.0,
+     1.775,
+     2.4948,
+     4.4798,
+     8.6642,
+     12.754,
+     18.823,
+     26.558,
+     39.183,
+     61.755,
+     81.18,
+     108.24,
+     183.57,
+     324.72,
+     541.2
+    ],
+    [
+     0.0,
+     0.0878,
+     14.943,
+     26.142,
+     35.212,
+     43.315,
+     50.159,
+     58.193,
+     79.792,
+     100.66,
+     112.0,
+     129.14,
+     168.97,
+     214.75,
+     317.71
+    ]
+   ]
+  },
+  "descent_speed": [
+   0.02,
+   0.0325,
+   0.05,
+   0.075,
+   0.11
+  ],
+  "descent_gain": [
+   1.014,
+   1.225,
+   1.004,
+   0.945,
+   1.1
+  ],
+  "note": "slew H from 18 Nov windows (h18.py); lowering gains above 20 mrad/s from the 18 Nov open-loop fit (dfit.py); below: the free law, its gain at the crawl edge set so the law is continuous there; everything not named here or in free as in mech"
+ },
+ "free": {
+  "sw_top_log10": [
+   0.69897,
+   2.77815
+  ],
+  "sw_dead_s": [
+   0.0,
+   0.2
+  ],
+  "sw_lag_s": [
+   0.0,
+   0.4
+  ],
+  "sw_gain_pos": [
+   0.8,
+   1.2
+  ],
+  "sw_gain_neg": [
+   0.8,
+   1.2
+  ],
+  "ha_crawl": [
+   0.004,
+   0.018
+  ],
+  "ha_slope": [
+   0.0,
+   2.5
+  ],
+  "ha_offset": [
+   0.0,
+   0.01
+  ],
+  "ha_fade": [
+   0.0002,
+   0.004
+  ],
+  "ha_lag_s": [
+   0.05,
+   0.6
+  ],
+  "ka_edge": [
+   0.0,
+   0.0035
+  ]
+ },
+ "free_note": "units: sw_top_log10 log10 of the setpoint x1e3 above which the slew has no hysteresis (5..600); dead time and lag s; gains x H18 (+, -); ha_*: boom lowering law with a block, |u| < crawl: v = slope |u| + offset min(1, |u| / fade), rad/s; ka_edge: arm-out command below which the arm does not move, rad/s (0 = none)",
+ "constraint": "slope x crawl + offset <= 0.020 x 1.014 (the law is not faster at the crawl edge than at the next knot); else J = infeasible, not simulated",
+ "binary": {
+  "sw_dead_open": "stage A decides",
+  "telescope": "stage C decides: u-map (mech) or chain with telescope_H"
+ },
+ "procedure": {
+  "optimizer": "scipy.optimize.minimize Powell, free parameters mapped to [0, 1] by the bounds",
+  "xtol": 0.001,
+  "ftol": 0.0001,
+  "maxfev": {
+   "A": 120,
+   "B": 400
+  },
+  "stage_A": "slew block only (5 parameters), boom, arm, telescope as mech. Two runs: dead_open on from (top 20, dead 0.05, lag 0.20, gains 1, 1); dead_open off from (top 600, dead 0.10, lag 0.10, gains 1, 1). The lower J picks dead_open.",
+  "stage_B": "all 11 parameters, dead_open from A, telescope u-map. Two starts, slew from the A winner and ka_edge 0.0022: B1 boom (crawl 0.010, slope 1.1, offset 0.005, fade 0.0005, lag 0.21), B2 boom (crawl 0.0095, slope 0, offset 0.0068, fade 0.0016, lag 0.12). The lower J is the candidate.",
+  "stage_C": "the candidate with the telescope on the chain (telescope_H): kept if its J is lower, else u-map. No refit.",
+  "freeze": "the candidate's parameters go into study.py cells tuned18n / tuned1116n in one commit; that commit names the frozen candidate"
+ },
+ "accept": {
+  "A1": "18 Nov closed-loop phase replay: J < J(mech) and J < J(tuned18 old); and no cell whose paired difference to mech (RMS, 95 % bootstrap over placements) has its lower bound above +1 mm",
+  "A2": "18 Nov open-loop phase replay: J_open <= J_open(mech), J_open with mech's open-loop RMS as reference",
+  "A3": "18 Nov placement runs, tuned18n against mech, seeds 20-39: final error f_along_mm and f_cross_mm of placed blocks, paired by (plan, seed, slot), RMS difference 95 % bootstrap over walls: upper bound <= +2.0 mm on both axes",
+  "if_rejected": "reported as rejected; no further 18 Nov tuning in this round without a new committed protocol. The 16 Nov evaluation of the frozen candidate runs either way, once."
+ },
+ "code_sha256": {
+  "cfit.py": "4c956146cd6bf9584cb439a59f0fb2ad310aaa8b56048bcb1d0cba354d597d16",
+  "fidelity.py": "6e576ac7d2fc238909daf538a90c74a327b3aa456b8fdd80fa8fdec838a9037c"
+ }
+}
