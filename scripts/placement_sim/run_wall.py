@@ -216,8 +216,10 @@ def arguments(argv):
     parser.set_defaults(payload_mass=None, payload_com=None)
     options = parser.parse_args(argv)
     rs = options.release_seq
-    if rs and (len(rs) != 5 or rs[0] < 0.0 or np.any(np.diff(rs) <= 0.0)):
-        raise SystemExit("--release-seq: none or five increasing times >= 0, off act free end lift")
+    if rs and (
+        len(rs) != 5 or not np.all(np.isfinite(rs)) or rs[0] < 0.0 or np.any(np.diff(rs) <= 0.0)
+    ):
+        raise SystemExit("--release-seq: none or five increasing finite times >= 0, off .. lift")
     options.seed = 0 if options.seed is None else options.seed
     options.segments = options.segments or Path.home() / f"cbs_replay_{options.day}"
     return options, modules
