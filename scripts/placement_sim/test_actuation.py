@@ -36,11 +36,11 @@ class C3:  # stub: delivers the command it gets
         return u
 
 
-def built(*flags):
+def built(*flags, plant=None):
     parser = argparse.ArgumentParser()
     actuation.add_arguments(parser)
     parser.add_argument("--dead-time", type=float, default=None)
-    return actuation.wrap(C3(), parser.parse_args(list(flags)), 0.01)
+    return actuation.wrap(C3(), parser.parse_args(list(flags)), 0.01, plant=plant)
 
 
 def test_creep_rides_on_plain_c3():
@@ -54,3 +54,15 @@ def test_axes_off_the_layers_keep_c3_dead_time():
     plant = built("--act-chain", "--chain-axes", "sw")  # boom..rotator: no --act-* layer
     out = [plant.step(np.array([0, 0.01, 0, 0, 0]), None)[1] for _ in range(8)]
     assert out == [0.0] * 6 + [0.01] * 2  # 0.06 s at 0.01 s
+
+
+def test_ring_width_follows_the_boom_force():
+    model = argparse.Namespace(dof_solref=np.zeros((3, 2)), dof_solimp=np.zeros((3, 5)),
+                               dof_frictionloss=np.zeros(3), opt=argparse.Namespace(timestep=5e-4))
+    plant = argparse.Namespace(model=model, _planned_dof=np.array([2, 0, 1]))
+    ring = built("--slew-ring", "--act-params", '{"ring": {"sw": [100.0, 0.02]}}', plant=plant)
+    ring.reset(tau=np.array([0.0, 5e4, 0, 0, 0]))
+    assert model.dof_frictionloss[2] == pytest.approx(1100.0)
+    assert tuple(model.dof_solref[2]) == (1e-3, 1.0)
+    ring.step(np.array([0.0, 1e5, 0, 0, 0]), None)  # stub C3 returns its command as the force
+    assert model.dof_frictionloss[2] == pytest.approx(2100.0)

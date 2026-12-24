@@ -374,7 +374,7 @@ class World:
             p, q[TOOL_INDEX], actuation.chain_options(self.options), fit=self.fit
         )
         self.chain.actuator = actuation.wrap(
-            self.chain.actuator, self.options, self.model.opt.timestep
+            self.chain.actuator, self.options, self.model.opt.timestep, plant=p
         )
         if getattr(self.options, "boom_i", None) is not None:
             self.chain.loop._i[1] = self.options.boom_i  # crane 16/18 Nov: 0.05, yaml 0.1

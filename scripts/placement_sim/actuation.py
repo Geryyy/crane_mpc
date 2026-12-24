@@ -49,6 +49,11 @@ the day's setpoint, u -> Psi_1118^-1(Psi_day(u)), on the axes whose Psi differs 
 `chain_hyst_top`: sp above which the chain has no hysteresis. `chain_dead_open`: axes whose dead
 time delays opening only (|sp| rising); closing is not delayed. `--boom-i`: the JTC boom integral
 gain (run_wall).
+`--slew-ring`: slewing-ring Coulomb friction on the slew joint, MuJoCo `frictionloss` set before
+every plant step: half width f0 + f1 x the boom's C3 force, N m (`ring` sw: f0, f1; the boom force
+stands in for the tipping moment); stiff (2 steps, impedance 0.9999), so it holds the tilt torque
+without creep. A joint torque: the chain's slew lost motion goes off with it (`chain_band` sw 0),
+C3's force state builds against it.
 `--act-descent`: boom lowering with a block in the jaws (`observe_load`, run_wall only) in place of
 the load-blind map row, and a boom lag; `descent`, attribution/descent. The in-air law holds while
 the block lands: the field's landing rate is a closed-loop reading the rigid contact here stalls on.
@@ -140,6 +145,7 @@ CHAIN = {
     "chain_relax_s": {"sw": 1.0, "sa": 1.0},  # closed valve: pressure back to rest
     # axis: (c0, c1, f0, f1, p_empty, p_loaded), edges c0 + c1 p_A +- (f0 + f1 p_A), N m, p_A bar
     "chain_band_load": {},  # p_A: replay recorded boom; run_wall p_empty..p_loaded by carried share
+    "ring": {},  # sw: (f0 N m, f1 per N m of boom force), --slew-ring; attribution/slew_s3
     "chain_backlash": {"ro": 0.01},  # rad, total
     "chain_creep": {"sw": (2.1e-4, 2.1e-4)},  # rad/s +theta1, (mean, sd over placements)
     "chain_p_A": {"ha": 160.0},  # bar, boom p_A when the segment has none
@@ -184,6 +190,8 @@ def add_arguments(parser) -> None:
                        help="boom lowering by carried load (two crawl regimes), boom lag")
     group.add_argument("--chain-step-flow", action="store_true",
                        help="H at the Psi step = the built-up flow measured there")
+    group.add_argument("--slew-ring", action="store_true",
+                       help="slewing-ring friction on the slew joint (frictionloss), by boom force")
     group.add_argument("--act-psi-key", action="store_true",
                        help="--act-map on the day's Psi: u -> Psi_1118^-1(Psi_day(u)) on sw, sa")
     group.add_argument("--boom-i", type=float, default=None, metavar="GAIN",
@@ -261,7 +269,7 @@ def chain_options(options):
     return out
 
 
-def wrap(actuator, options, timestep):
+def wrap(actuator, options, timestep, plant=None):
     """`actuator` itself when every element is off, so the plant is bit-identical."""
     if chain_on(options):
         layer = (Chain if chain_axes(options).all() else Hybrid)(actuator, options, timestep)
@@ -269,9 +277,13 @@ def wrap(actuator, options, timestep):
         layer = Actuation(actuator, options, timestep) if active(options) else actuator
     if getattr(options, "act_descent", False) and not hasattr(layer, "observe_load"):
         raise SystemExit("--act-descent needs the boom on the --act-* layer")
-    if getattr(options, "chain_creep", None) is None:
-        return layer
-    return Creep(layer, actuator, options)
+    if getattr(options, "chain_creep", None) is not None:
+        layer = Creep(layer, actuator, options)
+    if getattr(options, "slew_ring", False):
+        if plant is None:
+            raise SystemExit("--slew-ring needs the plant")
+        layer = Ring(layer, plant, options, actuator)
+    return layer
 
 
 class Actuation:
@@ -634,3 +646,41 @@ class Creep:
 
     def step(self, u, dq) -> np.ndarray:
         return self.inner.step(self.command(u), dq)
+
+
+class Ring:
+    """--slew-ring on `layer`: the slew joint's frictionloss on `plant`, set before each step."""
+
+    def __init__(self, layer, plant, options, c3=None) -> None:
+        self.layer, self.model = layer, plant.model
+        self.k = float(getattr(c3, "_k", [np.nan])[0])  # C3 slew k, logged
+        self.f0, self.f1 = parameters(options)["ring"]["sw"]
+        self.dof = plant._planned_dof[AXES.index("sw")]
+        self.model.dof_solref[self.dof] = (2.0 * self.model.opt.timestep, 1.0)  # as the mimics
+        self.model.dof_solimp[self.dof, :2] = 0.9999
+        self.boom = 0.0  # N m, C3's boom force
+
+    def __getattr__(self, name):
+        return getattr(self.layer, name)
+
+    def width(self) -> float:
+        """Half width, N m."""
+        return max(0.0, self.f0 + self.f1 * self.boom)
+
+    def set(self, tau) -> None:
+        self.boom = float(tau[AXES.index("ha")])
+        self.model.dof_frictionloss[self.dof] = self.width()
+
+    def reset(self, tau=None, u=None) -> None:
+        self.layer.reset(tau, u)
+        self.set(np.zeros(len(AXES)) if tau is None else np.asarray(tau, float).reshape(len(AXES)))
+        print(f"slew ring: half width {self.width():.0f} N m at boom force {self.boom:.0f} N m "
+              f"(f0 {self.f0:.1f}, f1 {self.f1:.5f}), C3 slew k {self.k:.0f} N m/rad", flush=True)
+
+    def command(self, u) -> np.ndarray:
+        return self.layer.command(u)
+
+    def step(self, u, dq) -> np.ndarray:
+        tau = self.layer.step(u, dq)
+        self.set(tau)
+        return tau

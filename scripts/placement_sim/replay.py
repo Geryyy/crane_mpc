@@ -125,7 +125,7 @@ def replay(segment, options):
     passive.tilt(plant, segment, options)
     q0, segment["hang_offset"] = passive.start(plant, segment, options)
     chain = harness.Chain(plant, q[0, TOOL_INDEX], actuation.chain_options(options), fit=fit)
-    chain.actuator = actuation.wrap(chain.actuator, options, plant.model.opt.timestep)
+    chain.actuator = actuation.wrap(chain.actuator, options, plant.model.opt.timestep, plant=plant)
     plant.set_state(q0, dq[0])  # passive pair: recorded swing about the model's hang
     chain.actuator.reset(
         tau=plant.h_eff, u=dq[0, PLANNED]

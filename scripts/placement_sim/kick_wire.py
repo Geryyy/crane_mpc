@@ -30,7 +30,9 @@ def main() -> int:
             plant.forward()
             merged = argparse.Namespace(**{**vars(options), **vars(layers)})
             super().__init__(plant, q_tool, actuation.chain_options(merged), fit=fit)
-            self.actuator = actuation.wrap(self.actuator, merged, plant.model.opt.timestep)
+            self.actuator = actuation.wrap(
+                self.actuator, merged, plant.model.opt.timestep, plant=plant
+            )
 
     harness.Chain = Calibrated
     return wire_chain.main(rest)
