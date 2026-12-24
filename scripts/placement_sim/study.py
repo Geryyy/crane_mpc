@@ -295,6 +295,9 @@ _CO = json.loads((Path(__file__).parent / "fit_actuation_1118_result.json").read
 _CO = _CO["spec"]
 ADDED["co18"] = [*MECH, "--release-along", "0.019", "--chain-axes", _CO["axes"], "--boom-i", "0.05",
                  "--act-params", json.dumps(_CO["act"])]  # CO, failed A1: report only
+_SVF = json.loads((Path(__file__).parent / "slew_valve_flow_result.json").read_text())["variants"]
+for _k, _v in _SVF.items():  # slew valve flow (slew_valve_flow.json): Q for H, oil compliance, no relaxation
+    ADDED[_k] = [*MECH, "--release-along", "0.019", "--act-params", json.dumps(_v)]
 for _k in ("tuned18", "a_bi"):  # diagnosis: boom integral gain x step-flow creep
     ADDED[f"dg_{_k}_sf0"] = [x for x in ADDED[_k] if x != "--chain-step-flow"]
 LEVERS = {  # v6 default cells
