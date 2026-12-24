@@ -287,6 +287,10 @@ for _k, _keys in DROP.items():
                  json.dumps({a: v for a, v in {**TUNED, **H18}.items() if a not in _keys})]
 ADDED["a_bi"] = [*MECH, "--release-along", "0.019", "--chain-axes", "sw,sa",
                  "--act-params", json.dumps({**TUNED, **H18})]
+FIT18 = json.loads((Path(__file__).parent / "fit_actuation_1118_result.json").read_text())["spec"]
+_FIT = ["--chain-axes", FIT18["axes"], "--boom-i", "0.05", "--act-params", json.dumps(FIT18["act"])]
+ADDED["tuned18n"] = [*MECH, "--release-along", "0.019", *_FIT]  # 18 Nov closed-loop replay fit
+ADDED["tuned1116n"] = [*MECH_1116, "--lidar-tf-nominal", *DAY_1116[:4], *_FIT]  # 16 Nov: seen
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],
     "A": ["deployed", "cmp0", "step_cmp0", "db05", "db15p", "db15m", "creep0"],
