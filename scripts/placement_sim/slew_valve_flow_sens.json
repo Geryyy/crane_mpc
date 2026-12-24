@@ -9,7 +9,8 @@
  "code_sha256": {
   "qtable.py": "3bb523dd01e8357f2b28404d1b884dce973c7c4199a9d89f369a7a999e5333e1",
   "qtable_sens.py": "7edcf392bdeeffb17544a63603d4d81e061aae8262e7f4a691b94e11ea98d1a2",
-  "fidelity_slew.py": "1bb8b49b7353427c867f5b3b8ee04ef46fb3bfc54ae9562e5ee7c6dc60c13dea",
+  "fidelity_slew.py": "ffd649764dad8a760dfa91d62a71afee518d2522eabc994b3c8eeb2deb46090c",
   "slew16_ci.py": "d468c093b0aff1d3b9d69d15c2d14c45af137b82e5613a8a3600099d4dded36a"
- }
+ },
+ "diagnostic_psiswap": "slewq_psiswap: S1 (slewq) replayed with the other day's Psi table in the chain (18 Nov recordings through Psi_1116, 16 Nov recordings through the deployed table), same recorded commands; scored with slew16_ci.py on both days. Isolates how much of the simulated day contrast in the travel ratio comes from Psi. Report only."
 }
