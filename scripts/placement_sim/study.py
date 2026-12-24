@@ -291,6 +291,12 @@ FIT18 = json.loads((Path(__file__).parent / "fit_actuation_1118_result.json").re
 _FIT = ["--chain-axes", FIT18["axes"], "--boom-i", "0.05", "--act-params", json.dumps(FIT18["act"])]
 ADDED["tuned18n"] = [*MECH, "--release-along", "0.019", *_FIT]  # 18 Nov closed-loop replay fit
 ADDED["tuned1116n"] = [*MECH_1116, "--lidar-tf-nominal", *DAY_1116[:4], *_FIT]  # 16 Nov: seen
+_CO = json.loads((Path(__file__).parent / "fit_actuation_1118_result.json").read_text())["CO"]
+_CO = _CO["spec"]
+ADDED["co18"] = [*MECH, "--release-along", "0.019", "--chain-axes", _CO["axes"], "--boom-i", "0.05",
+                 "--act-params", json.dumps(_CO["act"])]  # CO, failed A1: report only
+for _k in ("tuned18", "a_bi"):  # diagnosis: boom integral gain x step-flow creep
+    ADDED[f"dg_{_k}_sf0"] = [x for x in ADDED[_k] if x != "--chain-step-flow"]
 LEVERS = {  # v6 default cells
     "G": ["g1118", "g1116"],
     "A": ["deployed", "cmp0", "step_cmp0", "db05", "db15p", "db15m", "creep0"],
