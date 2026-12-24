@@ -298,6 +298,9 @@ ADDED["co18"] = [*MECH, "--release-along", "0.019", "--chain-axes", _CO["axes"],
 _SVF = json.loads((Path(__file__).parent / "slew_valve_flow_result.json").read_text())["variants"]
 for _k, _v in _SVF.items():  # slew valve flow (slew_valve_flow.json): Q for H, oil compliance, no relaxation
     ADDED[_k] = [*MECH, "--release-along", "0.019", "--act-params", json.dumps(_v)]
+_SBL = json.loads((Path(__file__).parent / "slew_band_load_result.json").read_text())["variants"]
+for _k, _v in _SBL.items():  # S1 with the slew band by boom p_A (slew_band_load.json, post hoc)
+    ADDED[_k] = [*MECH, "--release-along", "0.019", "--act-params", json.dumps(_v)]
 for _k in ("tuned18", "a_bi"):  # diagnosis: boom integral gain x step-flow creep
     ADDED[f"dg_{_k}_sf0"] = [x for x in ADDED[_k] if x != "--chain-step-flow"]
 LEVERS = {  # v6 default cells
