@@ -50,5 +50,6 @@
   "slew16_ci.py": "d468c093b0aff1d3b9d69d15c2d14c45af137b82e5613a8a3600099d4dded36a",
   "elements.py": "9ee95844a338e43bb5202501aab6213c38fe5dad46410fe374145d8bcf51e0bf",
   "placement_sim/actuation.py": "b69e05ec309e119130b6a975ce4d431440ee7ca0e7a2c12d8abc6534c5033b68"
- }
+ },
+ "erratum_seen": "added after the result commit 22e136e, before any S2 score: also seen before 5c38283 were the mean and sd over placements of the closed_phase slew end errors per phase on 16 Nov (mech, slewq, tuned18n; out/cf6d0d4_a2/signals.csv, look16.log entry logged late at 14:40)"
 }
