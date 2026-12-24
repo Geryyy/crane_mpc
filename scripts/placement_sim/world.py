@@ -246,6 +246,7 @@ class World:
             )
         self.carried, self.where = None, {i: "parked" for i in self.ids}
         self.t, self.track, self.chain, self.log = 0.0, None, None, []
+        self.jtc_on = True  # trajectory_controller_a2b active; off: no command reaches Psi
         self.payload, self.offset, self.watch = 0.0, np.zeros(3), None
         self.load = 0.0  # kg carried: payload less the contact support
         self.tip_offset, self.d_p, self.d_R, self.slew_direction = (
@@ -379,7 +380,7 @@ class World:
         if getattr(self.options, "boom_i", None) is not None:
             self.chain.loop._i[1] = self.options.boom_i  # crane 16/18 Nov: 0.05, yaml 0.1
         self.chain.actuator.reset(tau=p.h_eff)
-        self.track = Track.hold(self.t, q[PLANNED])
+        self.track, self.jtc_on = Track.hold(self.t, q[PLANNED]), True
         self._elastic()
 
     def _elastic(self):
@@ -482,13 +483,16 @@ class World:
         q, dq = p.q, p.dq
         q_ref, dq_ref, _ = self.track.sample(self.t)
         _, dq_next, eff_next = self.track.sample(self.t + h)
-        u = chain.loop.step(
-            q_ref,
-            dq_ref,
-            q[PLANNED],
-            dq[PLANNED],
-            feedforward=chain.ff_scale * (dq_next - dq_ref) + eff_next,
-        )
+        if self.jtc_on:
+            u = chain.loop.step(
+                q_ref,
+                dq_ref,
+                q[PLANNED],
+                dq[PLANNED],
+                feedforward=chain.ff_scale * (dq_next - dq_ref) + eff_next,
+            )
+        else:
+            u = np.zeros(len(PLANNED))
         if getattr(self.options, "act_descent", False):
             chain.actuator.observe_load(self.load / self.payload if self.payload else None)
         p.drive(chain.actuator, chain.psi.apply(u), h)
@@ -531,6 +535,13 @@ class World:
     def stop(self):
         """Goal cancelled: the JTC holds where the machine stands."""
         self.track = Track.hold(self.t, self.plant.q[PLANNED])
+
+    def controller(self, on):
+        """SwitchController: PID reset; on: hold where the machine stands; off: u = 0 into Psi."""
+        self.jtc_on = on
+        self.chain.loop.reset()
+        if on:
+            self.stop()
 
 
 LOG = {

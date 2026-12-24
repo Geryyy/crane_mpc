@@ -155,6 +155,15 @@ def arguments(argv):
         help="m off the face a neighbour was set against, as the jaws open (contact hold-off)",
     )
     parser.add_argument(
+        "--release-seq",
+        type=float,
+        nargs="*",
+        default=None,
+        metavar="S",
+        help="load-off -> lift in the field's order: controller off with the jaws shut, gripper "
+        "move holding station, controller on for the lift; sequence.RELEASE_SEQ or five times",
+    )
+    parser.add_argument(
         "--in-air-exit",
         type=float,
         default=WITHIN,
@@ -206,6 +215,9 @@ def arguments(argv):
     passive.add_arguments(parser)
     parser.set_defaults(payload_mass=None, payload_com=None)
     options = parser.parse_args(argv)
+    rs = options.release_seq
+    if rs and (len(rs) != 5 or rs[0] < 0.0 or np.any(np.diff(rs) <= 0.0)):
+        raise SystemExit("--release-seq: none or five increasing times >= 0, off act free end lift")
     options.seed = 0 if options.seed is None else options.seed
     options.segments = options.segments or Path.home() / f"cbs_replay_{options.day}"
     return options, modules

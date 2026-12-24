@@ -25,6 +25,14 @@ SETTLE_TIMEOUT = 60.0  # s
 LIFT_SD = 3.0  # subtree_lift: slow_down x3
 TD_SCALE = 4.4  # stroke slow_down, SubTreePlaceFinish
 JAWS_S = 1.9  # s, q9 0.15 m at 0.10 m/s, 0.25 m/s^2
+# --release-seq, s from load-off: sum of the 18 Nov step medians (release_seq.json)
+RELEASE_SEQ = {
+    "off": 0.04,  # Deactivate controller: every setpoint 0 from +0.036
+    "act": 2.93,  # jaws shut, controller off; then the gripper move holds station
+    "free": 3.49,  # jaws 2 mm off the block (q9), 0.56 after the activation
+    "end": 7.05,  # gripper move done, Deactivate controller
+    "lift": 9.52,  # Activate controller for the empty lift
+}
 IN_HAND_SD = np.array([0.005, 0.025])  # m, radial / tangential, per grasp
 # grasp_offset/offsets.csv first_air - pickup, n 26, less the sim's own (v6 -13 +- 19 / +3 +- 33)
 PICKUP_SHIFT_MEAN = np.array([0.0, 0.027])  # m; tan field +29; radial mean flips sign by day
@@ -34,6 +42,14 @@ PICKUP_MOVES = {"scan": (0, 0), "motion": (1, 1), "mixed": (0, 1)}  # radial, ta
 
 class PlaceFailed(Exception):
     pass
+
+
+def release_seq(options):
+    """--release-seq times (RELEASE_SEQ, or the five given: run_wall checks them), None when off."""
+    times = getattr(options, "release_seq", None)
+    if times is None:
+        return None
+    return dict(zip(RELEASE_SEQ, times)) if times else RELEASE_SEQ
 
 
 class Sequence:
@@ -133,11 +149,13 @@ class Sequence:
             self.settle(0.05, 2.7)
         return state
 
-    def lift(self, loaded):
+    def lift(self, loaded, off_after=False):
         traj = self.mv.grip(self.w.q, None, self.tool_yaw, gt_lift, self.sd * LIFT_SD)
         if traj is None:
             raise PlaceFailed("lift IK")
         self.execute(traj)
+        if off_after:  # Deactivate controller, then the settle wait
+            self.w.controller(False)
         self.settle(0.1, 2.7 if loaded else 0.3)
 
     def phase(self, name):
@@ -333,19 +351,41 @@ class Sequence:
     def early_contact(self):
         """SubTreeEarlyContact: release on the spot when within 5 cm / 0.3 m, else fail."""
         self.ev["early"] += 1
+        seq = release_seq(self.o)
+        if seq:  # the descent's ForceFailure: Deactivate controller
+            self.run(seq["off"])
+            self.w.controller(False)
         meas = self.measure(self.block, 0.5)
         if np.hypot(*(self.T[:2] - meas[:2])) < 0.05 and abs(self.T[2] - meas[2]) < 0.3:
             self.ev["t_lo"] = self.w.t
-            return self.release()
-        self.lift(loaded=True)
+            return self.release(landed=False)
+        if seq:
+            self.w.controller(True)  # SubTreeLift: Activate controller
+        self.lift(loaded=True, off_after=seq is not None)
         raise PlaceFailed("early contact off target")
 
-    def release(self, hold=(0.0, 0.0)):
+    def release(self, hold=(0.0, 0.0), landed=True):
+        """SubTreeRelease; default: jaws open at once under the JTC hold, --release-seq: field order."""
         self.phase("release")
+        seq = release_seq(self.o)
+        at = lambda key: self.run(self.ev["t_lo"] + seq[key] - self.w.t)  # noqa: E731
+        if seq:
+            if landed:  # the cancelled goal's hold until Deactivate controller
+                at("off")
+                self.w.controller(False)
+            at("act")
+            self.w.controller(True)
+            at("free")
         self.ev["t_release"] = self.w.t
         self.w.release(self.o.release_shift, hold)
-        self.run(JAWS_S)
-        self.lift(loaded=False)
+        if seq:
+            at("end")
+            self.w.controller(False)
+            at("lift")
+            self.w.controller(True)
+        else:
+            self.run(JAWS_S)
+        self.lift(loaded=False, off_after=seq is not None)
         self.phase("refine")
         self.ev["refine"] = self.measure(self.block, 0.1)
         self.ev["truth"] = self.w.block_pose(self.block)

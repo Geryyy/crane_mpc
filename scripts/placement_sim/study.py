@@ -306,6 +306,11 @@ for _k in ("slewq_ring", "slewq_ring_c3k"):  # S3: slewing-ring friction by boom
     _v = _SRG[_k]
     ADDED[_k] = [*MECH, "--release-along", "0.019", *_v["flags"],
                  "--act-params", json.dumps(_v["act_params"])]
+for _k in ("mech", "tuned18n", "slewq", "slewq_ring"):  # release_seq.json: field load-off order
+    ADDED[f"{_k}_rs"] = [*ADDED[_k], "--release-seq"]
+for _n, _t in (("short", "0.04 1.76 2.32 5.88 8.35"), ("long", "0.04 5.03 5.59 9.15 11.62"),
+               ("jaw", "0.04 2.93 3.16 7.05 9.52")):
+    ADDED[f"slewq_rs_{_n}"] = [*ADDED["slewq"], "--release-seq", *_t.split()]  # report only
 for _k in ("tuned18", "a_bi"):  # diagnosis: boom integral gain x step-flow creep
     ADDED[f"dg_{_k}_sf0"] = [x for x in ADDED[_k] if x != "--chain-step-flow"]
 LEVERS = {  # v6 default cells
