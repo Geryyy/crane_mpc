@@ -1,0 +1,54 @@
+{
+ "what": "post hoc amendment to slew_valve_flow.json (S1), written after S1's A1 and A2 scores and before A3 of S1 was read: S2 'slewq_load' = S1 with the slew sliding band as a function of the boom chamber pressure. Estimators run by records/analysis_2026-11-18/attribution/slew/p_a_phase.py and qtable_load.py, which read this file's definitions. Committed with the chain code before running them and before any simulation with S2.",
+ "why": "S1 leaves an 18 Nov in-air-correction slew bias (closed_phase, mean end error -16.7 mm, 11 of 12 corrections on the - side) and overshoots the long - holds at the Psi step (elements.py 18 Nov: chain 270 vs crane 71 mrad). Measured after S1 (band_load.py): pA - pB while the column runs is linear in boom p_A; the - edge moves -0.16 bar per bar, the + edge is flat; same on the 18 Nov field (n 120), the 18 Nov calibration bags (n 47, other bags and speeds) and 16 Nov (n 170, seen day). A slewing-ring friction that scales with the tipping moment plus a load-proportional torque offset gives that shape; which of the two is not identifiable here.",
+ "seen_before_this_commit": [
+  "S1 A1 (slew16_ci slewq, slewq_mid, 16 and 18 Nov) and A2 (pm1 v2, both days, all four joints) scores",
+  "per-placement 18 Nov closed_phase slew end errors (c3, mech, slewq, slewq_mid, tuned18n) and crane travel per phase",
+  "band_load.py on 18, cal, m01 (fit data) and on 16 (look16.log 14:11:07)",
+  "boom p_A per placement phase, 18 and 16 Nov seg_v2 (look16.log 14:12:40): 18 Nov carried 158-166, lowering 134, after release ~103 bar",
+  "the pooled 18 Nov + calibration least-squares coefficients (inline, the estimator below)",
+  "elements.py on 18 Nov for mech, tuned18n, slewq, slewq_lin with the new code: identical to cf6d0d4"
+ ],
+ "not_seen": "A3 and A0 of S1 (placement runs on cds-ebc in progress, not read); anything simulated with S2",
+ "model": {
+  "name": "S2 'slewq_load' (study.py S cell and fidelity config)",
+  "change_to_S1": "slew lost-motion limits (+, -) = compliance x (edge+(p_A), edge-(p_A)) with taken = 0 at pA - pB = 0; edges = c0 + c1 p_A +- (f0 + f1 p_A); everything else as S1 (Q, one compliance 2.335e-6 rad/N m, no relaxation, no step flow)",
+  "p_A source": "replay: the recorded boom p_A (/cranedata boom chamber A), the value Psi already observes; placement runs: p_empty + carried share x (p_loaded - p_empty), share = the world's load / payload as for --act-descent; Psi keeps its own p_A as before",
+  "replay start": "not moving: taken = compliance x recorded pA - pB (median of the 10 samples before the restart), clipped to the band at the recorded p_A; moving: at the band edge at the recorded p_A"
+ },
+ "estimators": {
+  "band": "least squares of the episode median pA - pB while running on [1, p_A, s, s p_A] (s = setpoint sign), 18 Nov field + 18 Nov calibration episodes pooled (episodes.py: duration >= 0.5 s, running > 0.5 mrad/s, as S1's band); band_load.fit",
+  "p_loaded": "median over 18 Nov seg_v2 placements of the median boom p_A from transfer start to the end of lowering in the air",
+  "p_empty": "median over 18 Nov seg_v2 placements of the median boom p_A over the last 0.5 s (after release)"
+ },
+ "bounds": {
+  "edge_plus_bar_at_p_loaded": [
+   0.0,
+   10.0
+  ],
+  "edge_minus_bar_at_p_loaded": [
+   -40.0,
+   -10.0
+  ]
+ },
+ "variants_report_only": {
+  "slewq_load_mid": "slewq_load, replay start at the band centre (no recorded pA - pB)"
+ },
+ "procedure": "1. p_a_phase.py on cds-ebc ~/cbs_attr_replay/seg_v2 with runs_v2/1cce7bb/mech bounds -> out/p_a_phase.txt; 2. qtable_load.py -> slew_band_load_result.json, commit with the study.py cell; 3. no change after any score",
+ "scoring": {
+  "A0-A3": "as slew_valve_flow.json, with slewq_load in place of slewq (A0 is the same defaults check: S2 code off by default)",
+  "select": "S2 replaces S1 as the proposed model only if S2 passes A0-A3 and in each of the three 18 Nov closed_phase slew cells S2 <= S1 + 1.0 mm; otherwise S1 stays and S2 is reported",
+  "report_only": "18 Nov in-air correction mean slew end error; open-loop cells; slewq_load_mid; elements.py 18 and 16"
+ },
+ "code_sha256": {
+  "common.py": "dc9de94c40c61235c7d95cd5c0f62b335a4fdbd4c768abfca69c010a590efa1f",
+  "episodes.py": "46ac7a26fd4ea2b35a0aa1843b1ed7c7700b318525eebc739c6287974aad0479",
+  "band_load.py": "b00c2f3a3b7f9095066a3c5a1a6eeb62121b2f097308d9bd767d28839528b8d6",
+  "p_a_phase.py": "0aaabb010a0acf1c775aeca94f990e311bff1a9d0a47d92e9c85675a1bddda20",
+  "qtable_load.py": "13e2666b6343f229e4a5e0ff5586278a099803e059257a01d42d0614115b0d2a",
+  "fidelity_slew.py": "26b334a92b3ce052e57bbe6ef536c990efd9b4b65b768b5755cb61687637dd23",
+  "slew16_ci.py": "d468c093b0aff1d3b9d69d15c2d14c45af137b82e5613a8a3600099d4dded36a",
+  "elements.py": "9ee95844a338e43bb5202501aab6213c38fe5dad46410fe374145d8bcf51e0bf",
+  "placement_sim/actuation.py": "b69e05ec309e119130b6a975ce4d431440ee7ca0e7a2c12d8abc6534c5033b68"
+ }
+}

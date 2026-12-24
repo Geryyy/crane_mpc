@@ -138,6 +138,8 @@ CHAIN = {
     "chain_band": {"sw": (1654.0, 1183.0), "sa": (10330.0, 10330.0)},  # N m (N) to move +, -
     "chain_compliance": {"sw": (2.69e-6, 5.65e-6), "sa": (0.44e-6, 0.44e-6)},  # rad/N m, m/N
     "chain_relax_s": {"sw": 1.0, "sa": 1.0},  # closed valve: pressure back to rest
+    # axis: (c0, c1, f0, f1, p_empty, p_loaded), edges c0 + c1 p_A +- (f0 + f1 p_A), N m, p_A bar
+    "chain_band_load": {},  # p_A: replay recorded boom; run_wall p_empty..p_loaded by carried share
     "chain_backlash": {"ro": 0.01},  # rad, total
     "chain_creep": {"sw": (2.1e-4, 2.1e-4)},  # rad/s +theta1, (mean, sd over placements)
     "chain_p_A": {"ha": 160.0},  # bar, boom p_A when the segment has none
@@ -454,11 +456,18 @@ class Chain:
                 self.relax[i] = 1.0 / p["chain_relax_s"][a]
             if on["backlash"] is not None:
                 self.lost[i] += 0.5 * on["backlash"] * p["chain_backlash"].get(a, 0.0)
+        self.band_load = {} if on["band"] is None else {
+            AXES.index(a): (np.array(v, float), on["band"] * options.chain_compliance
+                            * p["chain_compliance"][a][0]) for a, v in p["chain_band_load"].items()}
+        self.p_rec, self.share = False, 0.0
         self.n_delay = np.round(np.array([p["chain_dead_time_s"][a] for a in AXES])
                                 / self.dt).astype(int)
         lag = np.array([p["chain_lag_s"][a] for a in AXES])
         self.alpha = np.where(lag > 0.0, 1.0 - np.exp(-self.dt / np.where(lag > 0, lag, 1)), 1.0)
         self.p_a = p["chain_p_A"]["ha"]
+        for i in self.band_load:
+            high, low = self.limits(i)
+            self.lost[i] = (high, -low)
         self.reset()
 
     def __getattr__(self, name):
@@ -466,7 +475,18 @@ class Chain:
 
     def observe(self, p_a) -> None:
         """Boom chamber pressure, bar, for Psi's boom-lowering schedule."""
-        self.p_a = p_a
+        self.p_a, self.p_rec = p_a, True
+
+    def observe_share(self, share) -> None:
+        self.share = share or 0.0
+
+    def limits(self, i):
+        """Lost-motion limits (+, -), rad; under chain_band_load taken = 0 at pA - pB = 0."""
+        if i not in self.band_load:
+            return self.lost[i, 0], -self.lost[i, 1]
+        (c0, c1, f0, f1, lo, hi), comp = self.band_load[i]
+        p = self.p_a if self.p_rec else lo + self.share * (hi - lo)
+        return comp * (c0 + c1 * p + f0 + f1 * p), comp * (c0 + c1 * p - f0 - f1 * p)
 
     def reset(self, tau=None, u=None) -> None:
         self.inner.reset(tau, u)
@@ -481,6 +501,8 @@ class Chain:
         moving = np.where(np.abs(v0) > MOVING_V, np.sign(v0), 0.0)
         self.taken = np.where(moving > 0, self.lost[:, 0],
                               np.where(moving < 0, -self.lost[:, 1], 0.0))
+        for i in self.band_load:
+            self.taken[i] = self.limits(i)[0 if moving[i] > 0 else 1] if moving[i] else 0.0
         self._last = None
 
     def h_inverse(self, i, v) -> float:
@@ -547,7 +569,7 @@ class Chain:
         out = self.v.copy()
         for i in np.flatnonzero(self.lost.any(axis=1)):
             taken = self.taken[i] + out[i] * self.dt
-            high, low = self.lost[i, 0], -self.lost[i, 1]
+            high, low = self.limits(i)
             out[i] = (max(0.0, taken - high) + min(0.0, taken - low)) / self.dt
             self.taken[i] = min(high, max(low, taken))
             if sp[i] == 0.0:
@@ -571,6 +593,7 @@ class Hybrid:
 
     def observe_load(self, share) -> None:
         self.empirical.observe_load(share)
+        self.chain.observe_share(share)
 
     def reset(self, tau=None, u=None) -> None:
         self.chain.reset(tau, u)
