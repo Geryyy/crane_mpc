@@ -1,0 +1,89 @@
+{
+ "what": "slew below the command correction: valve-flow model of the slew in the placement simulation's chain (one model for 16 and 18 Nov). Estimators run by records/analysis_2026-11-18/attribution/slew/qtable.py, which reads this file. Committed before any simulation with these parameters and before running qtable.py.",
+ "data": {
+  "fit": "18 Nov field bags 15:31, 15:42, 16:05, 16:20, 16:35 UTC; 18 Nov calibration bags 11:56, 12:03, 13:31, 13:44 UTC (no /setpoints_compensated: setpoint = desired valve current / 3.03); HydraulicCalib M01v4..v33 (23 bags, unloaded, oil 41-47 C; dynamics_sw does not decode). Topics /cranedata (slew p_A, p_B, valve current desired/actual, p_pump, p_ls, oil temp), /joint_states (theta1 by name), /setpoints_compensated. Caches: creep_ws/cache, creep_ws/ccache (scratchpad, outside the repo).",
+  "calibration_bags": "the brief's 'calibration bags' read as both the 18 Nov morning calibration bags and HydraulicCalib M01 (the slew staircases); both are fit data",
+  "seen": "16 Nov (12 bags): validation only, never used to set a number; every look is in slew/out/look16.log (time, worktree commit, script). Looks before this commit: 13:12-13:29 (episodes, current gain, compliance, closed valve, flow by setpoint, pump pressure, band edges, oil temperature, sim chain on the recorded setpoint for mech and tuned18n) and the baseline travel ratio (slew16_ci.py on runs_v2/1cce7bb c3, mech, tuned18n).",
+  "not_opened": "~/Documents/records_mpc, ~/Documents/control_recordings (final unseen test)",
+  "disclosure": "measurement outputs on the fit data were computed and read before this protocol was written (chain_a.txt, compliance.txt, closed.txt, flow_{18,cal,m01}.txt, episodes_{18,cal,m01}.csv): the protocol fixes the estimators, the numbers follow from them. Simulation outputs seen before: tune_act's (mech, tuned18n: slew16_1cce7bb.txt, pm1 v2, check_v2) and elements.py for mech and tuned18n on 18 and 16 Nov. No run with the parameters below before this commit."
+ },
+ "model": {
+  "name": "S1 'slewq' (study.py S cell and fidelity config)",
+  "chain": "u -> Psi (day's table) -> setpoint -> dead time 0.10 s -> spool hysteresis (+1, -7, h17) -> valve flow Q(setpoint) -> lag 0.10 s -> lost motion = friction band x oil compliance -> C3 -> MuJoCo; as mech except the four changes below",
+  "changes": [
+   "slew H rows (sw+, sw-) replaced by the valve flow Q: column speed + compliance x rate of pA - pB, rising branch (H is a median column speed and holds the stuck time the band counts again)",
+   "lost motion: one oil compliance both directions, band = the sliding pressure edges, split symmetric about mid-band (in N m: 127 N m per bar)",
+   "no closed-valve relaxation (trapped pA - pB measured constant over 2-9 s): chain_relax_s sw 1e9 s",
+   "the step-flow patch off (chain_step_flow sw null): Q holds the flow at the Psi step"
+  ],
+  "replay_only": "fidelity_slew.py: at every restart that is not a moving start the slew lost-motion state = clip(compliance x (recorded pA - pB - mid-band), band); slewq_mid starts at mid-band as mech does",
+  "unchanged": "dead time, lag, hysteresis, C3, boom descent law, truck tilt, release-along, creep injection off, boom integral gain as each cell"
+ },
+ "estimators": {
+  "compliance": "median over 18 Nov step episodes (one setpoint sign; + episode setpoint median 13-15, - 6.5-7.6; moved >= 0.3 mrad; running speed after onset + 0.3 s > 0; pA - pB rate in the setpoint direction from 0.15 s after opening to onset > 0) of running speed / that rate, both sides pooled",
+  "band": "per side, median over 18 Nov episodes (duration >= 0.5 s, running speed > 0.5 mrad/s) of the episode median of pA - pB while running",
+  "flow_windows": "flow.py: 0.3 s windows, setpoint delayed 0.20 s (cal 0.12 s), one sign, steady |setpoint| (range <= max(1, 0.2 mean); M01 3.5); flow = (column travel + compliance x change of pA - pB) / 0.3 s with the fitted compliance; rising branch = |setpoint| at its running peak since the last sign change",
+  "flow_bins": [
+   0.5,
+   4,
+   8,
+   12,
+   16,
+   20
+  ],
+  "step_bin": {
+   "+": [
+    12,
+    16
+   ],
+   "-": [
+    4,
+    8
+   ]
+  },
+  "min_field": 10,
+  "min_m01": 3,
+  "knots": "per bin: field windows (18 Nov + calibration) >= min_field -> knot (median |setpoint|, median flow); else M01 windows >= min_m01 -> (median |setpoint|, r x median flow), r = field / M01 median flow in the step bin (oil 21-25 C in the field, 41-47 C in M01: the warm lab valve passes more at small openings); else none",
+  "table": "Q = running maximum over |setpoint| of max(H, F); F = piecewise linear through (0, 0) and the knots, absent above the last knot; H = the pooled table in actuation.py; above the knots Q = H"
+ },
+ "bounds": {
+  "compliance_mrad_per_bar": [
+   0.2,
+   0.45
+  ],
+  "band_edge_plus_bar": [
+   0.0,
+   10.0
+  ],
+  "band_edge_minus_bar": [
+   -30.0,
+   -10.0
+  ]
+ },
+ "fixed": {
+  "chain_relax_s": 1000000000.0
+ },
+ "variants_report_only": {
+  "slewq_warm": "r = 1: M01 flows unscaled below the step",
+  "slewq_lin": "no M01 knots below the step bin: Q linear from 0 to the step knot",
+  "slewq_mid": "slewq, replay lost motion from mid-band (no recorded pA - pB)"
+ },
+ "procedure": "1. rerun episodes.py 18 and flow.py 18, cal, m01 at this commit; 2. qtable.py -> slew_valve_flow_result.json; commit it with the study.py cells; 3. no change to the result after any score; a change is an amendment, labelled post hoc",
+ "scoring": {
+  "A0": "defaults: study S cell deployed, seeds 20-39, plans wall_2_1_{d45,rot90,store}: 60 of 60 csv identical to ~/cbs_study/r1223_attr (cmp)",
+  "A1": "16 Nov (validation): slew16_ci.py on fidelity_slew.py closed_traj, seg_v2: pooled |commanded| 2-12 mrad, ratio of travel along the command; pass if the 95 % paired bootstrap CI over placements of (slewq - crane) covers 0 and |slewq - crane| <= 0.15",
+  "A2": "18 Nov (fit day), test 1 slew cells (in-air correction, level entry, lowering in the air), closed_phase, score.py + pm1.py --version v2: no regression, slewq end-error RMS <= mech + 1.0 mm in each; pass of the bound (half the field step and <= c3) reported",
+  "A3": "18 Nov placement runs, cell slewq, seeds 20-39, --trace: check_v2.py --day 18: PREREG test 2 PASS (at most 3 of 16 outside) and the slew signature cell 'slew in d (proxy) RMS al' inside",
+  "verdict": "one model for both days iff A0, A1, A2, A3; else report which fails, no retuning",
+  "report_only": "18 Nov slew16_ci ratio; test 1 all cells both days and open loop; variants on A1 and A2; elements.py (chain only, recorded setpoint) on 18 and 16 Nov; check.py v1 'slew ahead 1 s before load-off'; mech and tuned18n alongside"
+ },
+ "code_sha256": {
+  "common.py": "dc9de94c40c61235c7d95cd5c0f62b335a4fdbd4c768abfca69c010a590efa1f",
+  "episodes.py": "46ac7a26fd4ea2b35a0aa1843b1ed7c7700b318525eebc739c6287974aad0479",
+  "flow.py": "cdb54efc9ce9374146b8a406f0b0d0f178a480150b10440264f91b125764549c",
+  "qtable.py": "3bb523dd01e8357f2b28404d1b884dce973c7c4199a9d89f369a7a999e5333e1",
+  "fidelity_slew.py": "d1748c3b9b71a510187d15b494eb4b78875d032767b998f6632c367ff5ec1f7a",
+  "slew16_ci.py": "d468c093b0aff1d3b9d69d15c2d14c45af137b82e5613a8a3600099d4dded36a",
+  "elements.py": "a36d10681e17b47387b3aa63b94090e326bf6a0755eddac1d8efb4cb1fffa81f"
+ }
+}
