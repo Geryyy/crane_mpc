@@ -1,0 +1,15 @@
+{
+ "what": "report-only compliance sensitivity of S1, post hoc (asked by the referee after S1 and S2 were scored): qtable.py's registered estimators rerun with the oil compliance fixed at 0.11 mrad/bar (within-episode regression, compliance.txt) and 0.20 mrad/bar, in place of the estimated 0.297. Q knots, lost motion (band x C) and the replay start slope follow C; band edges as S1. No selection: S1 stays the registered model whatever these score.",
+ "variants": {
+  "slewq_c011": "S1 estimators, C = 0.11 mrad/bar",
+  "slewq_c020": "S1 estimators, C = 0.20 mrad/bar"
+ },
+ "scoring": "A1 and A2 as slew_valve_flow.json, report only; no placement runs",
+ "seen_before": "all S1 and S2 scores, the referee report, compliance.txt and the reverse-regression check (0.25-0.29)",
+ "code_sha256": {
+  "qtable.py": "3bb523dd01e8357f2b28404d1b884dce973c7c4199a9d89f369a7a999e5333e1",
+  "qtable_sens.py": "7edcf392bdeeffb17544a63603d4d81e061aae8262e7f4a691b94e11ea98d1a2",
+  "fidelity_slew.py": "1bb8b49b7353427c867f5b3b8ee04ef46fb3bfc54ae9562e5ee7c6dc60c13dea",
+  "slew16_ci.py": "d468c093b0aff1d3b9d69d15c2d14c45af137b82e5613a8a3600099d4dded36a"
+ }
+}
