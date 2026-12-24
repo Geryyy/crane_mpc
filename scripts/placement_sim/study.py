@@ -301,6 +301,11 @@ for _k, _v in _SVF.items():  # slew valve flow (slew_valve_flow.json): Q for H, 
 _SBL = json.loads((Path(__file__).parent / "slew_band_load_result.json").read_text())["variants"]
 for _k, _v in _SBL.items():  # S1 with the slew band by boom p_A (slew_band_load.json, post hoc)
     ADDED[_k] = [*MECH, "--release-along", "0.019", "--act-params", json.dumps(_v)]
+_SRG = json.loads((Path(__file__).parent / "slew_ring_result.json").read_text())["variants"]
+for _k in ("slewq_ring", "slewq_ring_c3k"):  # S3: slewing-ring friction by boom force (slew_ring.json)
+    _v = _SRG[_k]
+    ADDED[_k] = [*MECH, "--release-along", "0.019", *_v["flags"],
+                 "--act-params", json.dumps(_v["act_params"])]
 for _k in ("tuned18", "a_bi"):  # diagnosis: boom integral gain x step-flow creep
     ADDED[f"dg_{_k}_sf0"] = [x for x in ADDED[_k] if x != "--chain-step-flow"]
 LEVERS = {  # v6 default cells
