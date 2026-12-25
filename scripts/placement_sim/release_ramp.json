@@ -1,0 +1,56 @@
+{
+  "what": "Candidate fix for the slew transient at the jaws' release in the placement simulation (crane digital twin): the clamped block's hold on the crane lets go over the field's measured slew pressure transition instead of at once. Option --release-ramp A B of run_wall/sequence/world, off by default, only together with --release-seq. Committed before any simulation with the option. Report only: it changes no registered verdict; adoption is the author's decision.",
+  "why": "release_seq/README.md section 4.3 and 5: with --release-seq the simulated slew still runs 11.5-17.7 mrad (largest excursion within 1.9 s of the free-body swap) against 1.80 [1.22, 2.36] mrad on the crane (18 Nov, 11 placements, from rail_2mm). Candidate causes named there: the instantaneous swap among them. The leading hypothesis of this study: while clamped the wall carries slew torque through the block and the swap removes it in one step; does the crane carry less, or release it slower?",
+  "data": {
+    "fit": "18 Nov host bags 15-31-09-run1, 15-42-39-run2, 16-05-58-run3, 16-20-31-run3, 16-35-48-run5; the 11 budget placements (audit/blind/out/placements_own.csv). /cranedata slew pA, pB (cols sw_pa sw_pb), gripper pA; /joint_states by name; IMUs id11-id16 of /cranedata. Caches in scratch only (release_transient/cd_extract.py, imu_extract.py; release_seq/extract.py).",
+    "seen": "none of 16 Nov in this study so far (release_transient/out/look16.log will log any look)",
+    "reserved": "~/Documents/records_mpc and ~/Documents/control_recordings not opened"
+  },
+  "measured_18nov": {
+    "source": "release_transient/field_release.py -> out/field_release.{csv,txt}; release = rail_2mm of release_seq/field_seq.py; mean [95 % bootstrap CI over the 11 placements]",
+    "slew_pressure": "pA - pB clamped (activation - 0.3 .. - 0.05 s) -23.49 [-30.93, -14.96] bar; after (+ 0.6 .. + 1.5 s) -0.60 [-2.15, +0.99]; change +22.90 [+13.04, +31.63] bar = 2.91 [1.66, 4.02] kN m at 127.2 N m/bar (modelled conversion)",
+    "slew_pressure_timing": "20 % of the change at -0.072 s [-0.17, +0.03], 80 % at +0.334 s [+0.27, +0.39] from rail_2mm (10 placements with |change| >= 5 bar; medians -0.120 / +0.350); gripper pA + 20 bar at -0.29 s",
+    "slew_encoder": "largest |change| within 1.9 s 1.79 [1.21, 2.35] mrad; at + 0.5 s -1.03 [-1.91, -0.15]",
+    "structure": "yaw (gyro about the measured vertical, bias from the clamped window) largest |change|: id12 (boom root) 3.21, id14 (arm) 5.39 [3.59, 7.30], id16 (rotator) 5.99 [4.39, 7.73] mrad; per released torque through the origin: encoder 0.53, id14 1.66, id16 1.78 mrad per kN m"
+  },
+  "seen_before_this_commit": [
+    "release_transient/out/field_release.{csv,txt} (all of measured_18nov above, sweeps, lidar-minus-FK and final-error relations)",
+    "release_seq README, out/ and the remote after traces of mech_rs, tuned18n_rs, slewq_rs, slewq_ring_rs (tracking error at contact and load-off, travel contact -> swap; exploratory script tr1.py in scratch)",
+    "probe runs of wall_2_1_d45 seed 20 (S1 and S3 with --release-seq) and the first 9-10 walls (25-26 released placements) of the local base probe runs below, through sim_release.py: imbalance at the swap -3465 N m (S1) / -4125 (S3); largest |change| per imbalance through the origin 4.97 (S1, static 1/k 3.13) / 2.95 (S3, static 2.34) mrad per kN m; C3 force 20 % / 80 % of its change at +0.14 / +0.31 s (S1) and +0.10 / +0.42 s (S3) after the swap"
+  ],
+  "not_seen": "any simulation with --release-ramp",
+  "change": {
+    "option": "--release-ramp A B (s, relative to the --release-seq 'free' time, A < 0 < B allowed; needs --release-seq; finite; act - free < A < B < end - free). At free + A the clamped block turns into the free body (world.release as now: hand geometry off, payload off the mount) and the wrench the clamped block exerted on the crane just before (contact forces on the hand geometry plus the payload weight, about the empty mount's centre of mass, world frame) is applied to the mount through xfrc_applied, scaled linearly from 1 at free + A to 0 at free + B, then removed. ev t_release stays at free (the rail_2mm proxy), so the release-aligned measures keep their reference. Default None: every changed line takes the old branch.",
+    "values": "A = -0.21, B = +0.47: the field's 20 % and 80 % times (-0.072, +0.334, means) extended linearly to 0 % and 100 % (by a third of their spacing each side), rounded to the 10 ms tick. The field's pressure course includes the crane's own response to the release, so a grip that lets go over it is the slowest the data allow: an upper bound on what a gradual release can change.",
+    "not_changed": "contact, actuator, chain, controller, sequence times, the block (it is a free body from free + A, the crane's geometry stays contype 0)"
+  },
+  "cells": {
+    "after": "slewq_rs_ramp, slewq_ring_rs_ramp = the local base flags (release_transient/run_cell.py flags.txt of slewq_rs, slewq_ring_rs: study S cells with --release-seq, --truck-roll -0.0201 --truck-pitch 0.0002 --pickup-shift scan --trace, segments = md5-identical copy of cds-ebc ~/cbs_replay_1118) + --release-ramp -0.21 0.47; seeds 20-39 x wall_2_1_{d45,rot90,store}; release_transient/probe.py wrapper; this machine, at most 2 workers; tree = this branch's code commit (REV file per run directory)",
+    "before": "~/cbs_release_transient/runs/base/{slewq_rs,slewq_ring_rs}: the same flags without the option, same wrapper, same machine, on ~/cbs_release_transient/study/r1224_ws (copy of cds-ebc r1224_relseq: crane_mpc at cb0e2d7 plus its generated parameters.py; cb0e2d7 -> e82583b changes only the --release-seq argument check for non-finite times)",
+    "why_local": "local reruns are not bit-identical to cds-ebc (first placement within 4e-6, later placements diverge), so before and after both run here"
+  },
+  "A0": "option off on this tree: wall_2_1_{d45,rot90,store} seed 20 of slewq_rs and slewq_ring_rs (6 walls) with the base flags: csv identical (cmp) and every trace and probe array equal to the before run's. If A0 fails for a cell, its before cell is rerun in full on this tree and replaces the base for all scoring.",
+  "analysis_changes_planned": "before the first run with the option, after the base runs end (both files are read by running base walls): probe.py gains one column ramp_sw (generalized slew force of the applied ramp wrench, NaN without one); sim_release.py takes the swap time from the carried flag and the release-aligned reference from ev t_release (equal without the ramp). Hashes go into an amendment of this file, committed before any run with the option. setdown_seq.py runs unchanged.",
+  "measures": {
+    "release_aligned": "release_seq/setdown_seq.py (hash below) on before and after, released placements with csv status ok in both, paired by (plan, seed, slot): slew change from t_release - 0.05 s at + 0.5 s, largest |excursion| over t_release .. + 1.9 s, most negative excursion, integral of |excursion|",
+    "primary_registered": "setdown_seq.py slew travel t_lo - 0.05 s -> t_lo + 0.5 s (release_seq's registered primary; it ends 2.79 s before the ramp starts)",
+    "c3": "sim_release.py: C3 slew force clamped -> after change and its 20 % / 80 % times against the field's",
+    "final_error": "run csv f_true_along_mm, f_true_cross_mm (true block - target, mm), paired by (plan, seed, slot)"
+  },
+  "acceptance": {
+    "R1_release_rate": "paired mean change (after - before) of the release-aligned largest |excursion|, 95 % bootstrap CI over walls (4000 draws, seed 0), per cell. 'The instantaneous release contributes' iff the CI lies below 0; its size is the mean change.",
+    "R2_closes": "the after cell's mean largest |excursion| inside the field's 95 % CI [1.22, 2.36] mrad and its mean at + 0.5 s inside [-1.90, -0.14] mrad (all 11 field placements)",
+    "R3_no_harm": "the 95 % CI of the paired mean change of the registered primary includes 0 (its window ends before the ramp starts: a change can only come from earlier placements of the wall diverging), and the upper end of the 95 % CI of the paired mean change of the horizontal final error hypot(f_true_along, f_true_cross) is at most +0.5 mm",
+    "verdict": "R1 and R2 and R3 in both cells: recommend the option as harness default (the author decides). R1 without R2: the instantaneous swap contributes its mean change; not recommended as a fix of the transient. No R1: the release rate is not a cause."
+  },
+  "predictions": "R1: a change of 0 to -37 % (S1) and 0 to -21 % (S3) of the before mean: the share of the largest excursion above the static travel imbalance/k in the partial base data (4.97 vs 3.13, 2.95 vs 2.34 mrad per kN m). R2 not met: the static travel (imbalance / k, about 10.9 and 9.6 mrad in the partial base data) stays. R3 met: the block is a free body before the ramp's motion and the crane's geometry cannot touch it.",
+  "rules": "18 Nov fit; 16 Nov looks logged; no change of A, B or the rules after any score; a change after a score is a dated amendment labelled post hoc",
+  "code_sha256": {
+    "release_transient/field_release.py": "740c8de16515b3c3364eb88ef7b34e54450c2d3bb5bc6ef1c7e4d760964548ea",
+    "release_transient/sim_release.py": "26ab06116adc1aa1d9b869d5d6b62fbe420be3e34825af0bbf5fb4b2b9aaa491 (to be amended, see analysis_changes_planned)",
+    "release_transient/probe.py": "5ee2f0c494ca4157bdfc2c454b942995aaa27d3996aa73087e8f2f6422cd75e2 (to be amended, see analysis_changes_planned)",
+    "release_transient/run_cell.py": "16c59caa3c1f582edbd1f529f564855bec410baa154809c6a7fadc52ea1c9277",
+    "release_seq/setdown_seq.py": "3a8d1f7627226fde544752a4151106f19e25784704079d68a99e1ae0c77a2863",
+    "release_seq/field_seq.py": "4631b7332556b3a42d0926a268174d47318541c6cf1308119eacb8184f3aefba"
+  }
+}
