@@ -86,5 +86,17 @@
       "release_transient/imu_gain.py": "b8cda7977267547ec0cfc1f2e2f0372221aaa23dc637674f5a714d9c71a79acd",
       "release_seq/setdown_seq.py": "3a8d1f7627226fde544752a4151106f19e25784704079d68a99e1ae0c77a2863"
     }
+  },
+  "amendment_3": {
+    "when": "2026-12-25 04:50 CET, after A0, before any run with the option",
+    "A0": "FAIL in both cells, all 6 walls (release_transient/out/a0.txt): run csv, trace and probe arrays differ from the before walls",
+    "cause": "local runs are not bit-reproducible run to run, independent of the option (release_transient/out/determinism.txt, divergence.py): a rerun of slewq_rs wall_2_1_d45 seed 20 on the base's own tree r1224 with its own flags differs from the base wall from simulated 23.90 s on (first difference about 6e-14 in the commands), exactly as A0 does, and its run csv is byte-identical to A0's; two runs with PYTHONHASHSEED=0 also part at 23.90 s. In all 6 A0 walls the first difference comes at 23.9-35.9 s, before any line the option touches runs (first release later than 44 s).",
+    "size": "report only, release_transient/out/a0_null_compare.txt (ramp_compare.py on base -> a0, 3 walls per cell): paired change of the release-aligned largest excursion +0.045 [+0.005, +0.084] mrad (S1) and -0.055 [-0.098, +0.005] (S3), final error +0.07 and -0.01 mm, first placements 0.000",
+    "applied_rule": "as registered: both before cells are rerun in full on this tree with the option off (runs/base2/slewq_rs, runs/base2/slewq_ring_rs, flags as base, seeds 20-39) and replace the base for all scoring: ramp_compare.py base2 -> ramp. A0 is not repeated (bit equality is not attainable here).",
+    "added_report_only": "null comparison base -> base2 (both option off) through ramp_compare.py unchanged, outputs renamed to out/ramp_null.txt and out/ramp_null_pairs.csv: what run-to-run noise alone gives on R1-R3. The diagnosis numbers (sim_release, attribution) stay on base.",
+    "schedule": "this machine, 2 workers. A: base2 slewq_rs -> base2 slewq_ring_rs. B: k diagnostic (running since 04:20) -> slewq_rs_ramp -> slewq_ring_rs_ramp.",
+    "code_sha256": {
+      "release_transient/divergence.py": "beab27dda569544cb0395f268f80da4b7e03f77d3f6131ce816a555a4fd4123c"
+    }
   }
 }
