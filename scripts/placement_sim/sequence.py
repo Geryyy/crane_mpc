@@ -368,16 +368,21 @@ class Sequence:
         """SubTreeRelease; default: jaws open at once under the JTC hold, --release-seq: field order."""
         self.phase("release")
         seq = release_seq(self.o)
-        at = lambda key: self.run(self.ev["t_lo"] + seq[key] - self.w.t)  # noqa: E731
+        ramp = getattr(self.o, "release_ramp", None) if seq else None
+        at = lambda key, dt=0.0: self.run(self.ev["t_lo"] + seq[key] + dt - self.w.t)  # noqa: E731
         if seq:
             if landed:  # the cancelled goal's hold until Deactivate controller
                 at("off")
                 self.w.controller(False)
             at("act")
             self.w.controller(True)
+            if ramp:  # --release-ramp: block free at free + A, its hold fades out by free + B
+                at("free", ramp[0])
+                self.w.release(self.o.release_shift, hold, fade=ramp[1] - ramp[0])
             at("free")
         self.ev["t_release"] = self.w.t
-        self.w.release(self.o.release_shift, hold)
+        if not ramp:
+            self.w.release(self.o.release_shift, hold)
         if seq:
             at("end")
             self.w.controller(False)

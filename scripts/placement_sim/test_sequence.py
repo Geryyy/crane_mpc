@@ -48,8 +48,8 @@ class Clock:  # stub world: 10 ms ticks, records the controller switches, the ja
     def controller(self, on):
         self.note("on" if on else "off")
 
-    def release(self, *_):
-        self.note("jaws")
+    def release(self, *_, fade=None):
+        self.note("jaws" if fade is None else f"jaws fading {fade:.2f} s")
 
     def block_pose(self, _):
         return None
@@ -75,6 +75,16 @@ def test_release_seq_keeps_the_field_order():
     assert seq.w.calls == [
         (R["off"], "off"), (R["act"], "on"), (R["free"], "jaws"), (R["end"], "off"), *lift
     ]
+
+
+def test_release_ramp_frees_the_block_early_and_keeps_the_release_time():
+    seq = clocked(np.zeros(4))
+    seq.o.release_ramp, seq.ev["t_lo"] = [-0.21, 0.47], 0.0
+    seq.release()
+    R = sequence.RELEASE_SEQ
+    assert seq.w.calls[2] == (round(R["free"] - 0.21, 2), "jaws fading 0.68 s")
+    assert [c for _, c in seq.w.calls].count("jaws fading 0.68 s") == 1
+    assert seq.ev["t_release"] == pytest.approx(R["free"])
 
 
 @pytest.mark.parametrize("off_target", [False, True])

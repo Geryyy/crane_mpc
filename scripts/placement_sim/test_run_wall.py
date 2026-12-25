@@ -17,3 +17,19 @@ def test_release_seq_takes_five_increasing_finite_times(times):
     run_wall.arguments(["wall_2_1_d45", "--release-seq", "0", "1", "2", "3", "4"])
     with pytest.raises(SystemExit):
         run_wall.arguments(["wall_2_1_d45", "--release-seq", *times])
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--release-ramp", "-0.21", "0.47"],  # without --release-seq
+        ["--release-seq", "--release-ramp", "0.5", "0.4"],
+        ["--release-seq", "--release-ramp", "-0.6", "0.4"],  # before act: act - free = -0.56
+        ["--release-seq", "--release-ramp", "0", "3.6"],  # past end: end - free = 3.56
+        ["--release-seq", "--release-ramp", "0", "nan"],
+    ],
+)
+def test_release_ramp_needs_release_seq_and_fits_between_act_and_end(flags):
+    run_wall.arguments(["wall_2_1_d45", "--release-seq", "--release-ramp", "-0.21", "0.47"])
+    with pytest.raises(SystemExit):
+        run_wall.arguments(["wall_2_1_d45", *flags])

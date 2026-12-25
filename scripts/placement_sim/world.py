@@ -247,6 +247,7 @@ class World:
         self.carried, self.where = None, {i: "parked" for i in self.ids}
         self.t, self.track, self.chain, self.log = 0.0, None, None, []
         self.jtc_on = True  # trajectory_controller_a2b active; off: no command reaches Psi
+        self.fade = None  # --release-ramp: (t0, s, F, M) of the released block's hold on the mount
         self.payload, self.offset, self.watch = 0.0, np.zeros(3), None
         self.load = 0.0  # kg carried: payload less the contact support
         self.tip_offset, self.d_p, self.d_R, self.slew_direction = (
@@ -325,9 +326,32 @@ class World:
             parts.append((((v - pm) @ Rm - self.hand_pos) @ Rh.reshape(3, 3), f))
         return parts
 
-    def release(self, shift_across=0.0, shift=(0.0, 0.0)):
-        """Jaws open: the carried block turns free, moved along the jaw axis and by `shift`."""
+    def _hold(self):
+        """Wrench the clamped block puts on the crane: hand contacts plus the payload's weight.
+
+        World frame, force F and moment M about the world origin.
+        """
         m, d, mj = self.model, self.data, self.mj
+        hand, f6 = set(self.hand_geoms), np.zeros(6)
+        F = m.body_mass[self.mount] * m.opt.gravity  # payload: the mount is massless when empty
+        M = np.cross(d.xipos[self.mount], F)
+        for i in range(d.ncon):
+            c = d.contact[i]
+            if c.geom1 in hand or c.geom2 in hand:
+                mj.mj_contactForce(m, d, i, f6)
+                R, sign = c.frame.reshape(3, 3).T, 1.0 if c.geom2 in hand else -1.0  # on geom2
+                f = sign * R @ f6[:3]
+                F, M = F + f, M + np.cross(c.pos, f) + sign * R @ f6[3:]
+        return F, M
+
+    def release(self, shift_across=0.0, shift=(0.0, 0.0), fade=None):
+        """Jaws open: the carried block turns free, moved along the jaw axis and by `shift`.
+
+        fade (s): the block's hold on the crane does not end at once but fades out linearly.
+        """
+        m, d, mj = self.model, self.data, self.mj
+        if fade is not None:
+            self.fade = (self.t, fade, *self._hold())
         block = self.carried
         k = self.ids.index(block)
         a, v = self.free[k], self.free_v[k]
@@ -480,6 +504,13 @@ class World:
 
     def tick(self):
         p, chain, h = self.plant, self.chain, self.chain.step_s
+        if self.fade is not None:
+            t0, span, F, M = self.fade
+            k = max(0.0, 1.0 - (self.t - t0) / span)
+            c = self.data.xipos[self.mount]
+            self.data.xfrc_applied[self.mount] = k * np.r_[F, M - np.cross(c, F)]  # M about c
+            if k == 0.0:
+                self.fade = None
         q, dq = p.q, p.dq
         q_ref, dq_ref, _ = self.track.sample(self.t)
         _, dq_next, eff_next = self.track.sample(self.t + h)

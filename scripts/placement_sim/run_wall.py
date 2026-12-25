@@ -32,7 +32,7 @@ import passive  # noqa: E402
 import replay  # noqa: E402
 import world as W  # noqa: E402
 from moves import Moves  # noqa: E402
-from sequence import WITHIN, Sequence, budget  # noqa: E402
+from sequence import WITHIN, Sequence, budget, release_seq  # noqa: E402
 
 PLANS = (
     harness.PACKAGE.parent
@@ -164,6 +164,14 @@ def arguments(argv):
         "move holding station, controller on for the lift; sequence.RELEASE_SEQ or five times",
     )
     parser.add_argument(
+        "--release-ramp",
+        type=float,
+        nargs=2,
+        default=None,
+        metavar=("A", "B"),
+        help="s from --release-seq free: block free at A, its hold on the crane fading to 0 at B",
+    )
+    parser.add_argument(
         "--in-air-exit",
         type=float,
         default=WITHIN,
@@ -220,6 +228,13 @@ def arguments(argv):
         len(rs) != 5 or not np.all(np.isfinite(rs)) or rs[0] < 0.0 or np.any(np.diff(rs) <= 0.0)
     ):
         raise SystemExit("--release-seq: none or five increasing finite times >= 0, off .. lift")
+    ramp, seq = options.release_ramp, release_seq(options)
+    if ramp is not None and (
+        seq is None
+        or not np.all(np.isfinite(ramp))
+        or not seq["act"] - seq["free"] < ramp[0] < ramp[1] < seq["end"] - seq["free"]
+    ):
+        raise SystemExit("--release-ramp: needs --release-seq, act - free < A < B < end - free")
     options.seed = 0 if options.seed is None else options.seed
     options.segments = options.segments or Path.home() / f"cbs_replay_{options.day}"
     return options, modules
