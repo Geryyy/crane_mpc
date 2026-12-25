@@ -21,6 +21,7 @@ import crane_model.mujoco_plant as mujoco_plant  # noqa: E402
 import harness  # noqa: E402
 import passive  # noqa: E402
 import replay  # noqa: E402
+import springs  # noqa: E402
 from crane_model.conventions import canonical_joints  # noqa: E402
 from crane_model.mujoco_plant import TOOL_INDEX  # noqa: E402
 from crane_model.symbolic import PAYLOAD_MOUNT_LINK  # noqa: E402
@@ -117,10 +118,12 @@ def _add_block(mujoco, body, prefix, studs, recess, massless):
             geom.density = 0.0
 
 
-def _scenery(recessed, studs):
+def _scenery(recessed, studs, sprung=False):
     def build(mujoco, xml):
         scene = mujoco.MjSpec.from_string(mujoco_plant._SCENE_XML)
         crane = mujoco.MjSpec.from_string(xml)
+        if sprung:  # on the crane's spec: its compiler reads radians, the scene's degrees
+            springs.add(crane, mujoco)
         scene.attach(crane, frame=scene.worldbody.add_frame(), prefix="")
         if studs:
             b, t, h = STUD
@@ -188,7 +191,8 @@ class World:
         self.perception, self.elastic = perception, elastic
         self.ids, self.recessed = list(block_ids), list(recessed)
         original = mujoco_plant.with_scenery
-        mujoco_plant.with_scenery = _scenery(self.recessed, options.studs)
+        sprung = getattr(options, "elastic_joints", False)
+        mujoco_plant.with_scenery = _scenery(self.recessed, options.studs, sprung)
         try:
             self.plant, self.fit, _ = replay.build(options, 0.0)
         finally:
@@ -198,6 +202,7 @@ class World:
         tilt = getattr(options, "truck_pitch", 0.0), getattr(options, "truck_roll", 0.0)
         if any(tilt):  # static truck tilt: the ground stays K0's xy plane
             m.opt.gravity[:] = passive.gravity(*tilt, np.linalg.norm(m.opt.gravity))
+        self.springs = springs.Springs(p) if sprung else None
         name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
         self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
         self.tcp = name(mj.mjtObj.mjOBJ_BODY, TCP_BODY)
@@ -393,8 +398,14 @@ class World:
         """Plant at q (passive at its hang), JTC holding there, C3 holding the load up."""
         p = self.plant
         q = np.array(q, float)
-        q[PASSIVE] = passive.hang(p, q)
+        for _ in range(1 if self.springs is None else 2):  # springs settled, then the hang
+            if self.springs is not None:
+                p.set_state(q)
+                self.springs.settle()
+            q[PASSIVE] = passive.hang(p, q)
         p.set_state(q)
+        if self.springs is not None:
+            self.springs.settle()
         self.chain = harness.Chain(
             p, q[TOOL_INDEX], actuation.chain_options(self.options), fit=self.fit
         )
@@ -427,6 +438,8 @@ class World:
         """Set the tip reading for `load` (kg) and return true TCP - plant TCP."""
         tip = getattr(self.elastic, "tip_reading_offset", None)
         self.d_p, self.d_R = np.zeros(3), np.eye(3)
+        if self.springs is not None:
+            return self._sprung_offset(tip)
         if tip is not None:
             self.tip_offset = tip(dict(zip(NAMES, self.plant.q)), load)
             p_rep, R_rep = self._fk(self.q)
@@ -435,6 +448,18 @@ class World:
         return self.d_p + np.asarray(
             self.elastic.truth_offset(dict(zip(NAMES, self.q)), load), float
         )
+
+    def _sprung_offset(self, tip):
+        """Springs carry the payload; elastic's kinematic terms (gain, own bend, tip zero) stay."""
+        q = dict(zip(NAMES, self.plant.q))
+        self.tip_offset = tip(q, 0.0) if tip is not None else 0.0
+        p_rep, R_rep = self._fk(self.q)  # controller: rigid FK of encoders and tip reading
+        R = self.data.xmat[self.tcp].reshape(3, 3)
+        self.d_p, self.d_R = p_rep - self.data.xpos[self.tcp], R_rep @ R.T
+        structure = getattr(self.elastic, "_structure", None)
+        if structure is None:
+            return np.zeros(3)
+        return self.springs.kinematic_offset(self.tcp, *structure(q, 0.0))
 
     def _fk(self, q):
         scratch = self._scratch = getattr(self, "_scratch", None) or self.mj.MjData(
@@ -526,6 +551,8 @@ class World:
             u = np.zeros(len(PLANNED))
         if getattr(self.options, "act_descent", False):
             chain.actuator.observe_load(self.load / self.payload if self.payload else None)
+        if self.springs is not None:
+            self.springs.update()
         p.drive(chain.actuator, chain.psi.apply(u), h)
         self.t += h
         if abs(p.dq[0]) > 2e-3:
@@ -553,6 +580,7 @@ class World:
                 self.boom_effort(),
                 self.load,
                 u,
+                *([] if self.springs is None else self.springs.angles),
             ]
         )
         if self.watch is not None:
@@ -586,6 +614,7 @@ LOG = {
     "effort": 32,
     "load": 33,
     "u": slice(34, 39),  # JTC output, before Psi
+    "springs": slice(39, 43),  # --elastic-joints: base, boom, tele, slew, rad
 }
 
 

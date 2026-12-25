@@ -30,6 +30,7 @@ import actuation  # noqa: E402
 import harness  # noqa: E402
 import passive  # noqa: E402
 import replay  # noqa: E402
+import springs  # noqa: E402
 import world as W  # noqa: E402
 from moves import Moves  # noqa: E402
 from sequence import WITHIN, Sequence, budget, release_seq  # noqa: E402
@@ -221,6 +222,7 @@ def arguments(argv):
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
+    springs.add_arguments(parser)
     parser.set_defaults(payload_mass=None, payload_com=None)
     options = parser.parse_args(argv)
     rs = options.release_seq

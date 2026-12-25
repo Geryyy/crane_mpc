@@ -27,3 +27,22 @@ def test_hold_is_what_the_block_pulls_on_the_crane(block_first):
     F, M = world.World._hold(stub)
     np.testing.assert_allclose(F, -push, atol=0.5)  # weight + floor: all but the push
     np.testing.assert_allclose(M, -np.cross(d.xipos[b], push), atol=0.5)
+
+
+def test_elastic_joints_off_adds_nothing_and_unloaded_on_is_the_rigid_crane():
+    run_wall = pytest.importorskip("run_wall")
+    springs = pytest.importorskip("springs")
+    tcp = {}
+    for on in (False, True):
+        opts, (perc, elmod) = run_wall.arguments(
+            ["wall_2_1_store", "--elastic", "elastic", *(["--elastic-joints"] if on else [])]
+        )
+        w = world.World(opts, ["block_0"], [False], perc, elmod, None)
+        names = {w.model.joint(j).name for j in range(w.model.njnt)}
+        assert (w.springs is not None) == on and bool(names & set(springs.JOINTS)) == on
+        w.plant.set_state(run_wall.transfer_start(opts, "c0_b0"))
+        if on:
+            w.springs.settle()
+            np.testing.assert_allclose(w.springs.angles, 0.0, atol=1e-12)
+        tcp[on] = w.data.xpos[w.tcp].copy()
+    np.testing.assert_allclose(tcp[True], tcp[False], atol=1e-9)
