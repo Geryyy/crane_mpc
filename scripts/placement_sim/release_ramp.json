@@ -52,5 +52,14 @@
     "release_transient/run_cell.py": "16c59caa3c1f582edbd1f529f564855bec410baa154809c6a7fadc52ea1c9277",
     "release_seq/setdown_seq.py": "3a8d1f7627226fde544752a4151106f19e25784704079d68a99e1ae0c77a2863",
     "release_seq/field_seq.py": "4631b7332556b3a42d0926a268174d47318541c6cf1308119eacb8184f3aefba"
+  },
+  "amendment_1": {
+    "when": "2026-12-25 02:35 CET, before any run with the option (code commit 15292e0 exists, not run)",
+    "probe": "probe.py stays unchanged (hash as registered): the ramp's generalized slew force is not recorded; sim_release.py reconstructs its start value as the block's hold at the swap (contact torque on the slew less the bias step, the force the fade must carry over) and the acceleration step at the swap shows whether the crane felt the swap (base: the imbalance acts at once; ramp: about 0 if the wrench is right)",
+    "sim_release": "ramp-aware as planned: swap time from the carried flag, asserted at t_release + A within 15 ms; windows pre / after, the release-aligned slew and the 20 / 80 % times from t_release (the field's rail_2mm counterpart); the imbalance, bias and decomposition at the swap; columns hold_sw and acc_step added; with no ramp every value is as before",
+    "code_sha256": {
+      "release_transient/sim_release.py": "d36b38a00924b8f1262b1355972369eba15f376d90652655a9d856d02df96e03",
+      "release_transient/probe.py": "5ee2f0c494ca4157bdfc2c454b942995aaa27d3996aa73087e8f2f6422cd75e2"
+    }
   }
 }
