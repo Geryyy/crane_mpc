@@ -29,7 +29,7 @@ def test_hold_is_what_the_block_pulls_on_the_crane(block_first):
     np.testing.assert_allclose(M, -np.cross(d.xipos[b], push), atol=0.5)
 
 
-def test_elastic_joints_off_adds_nothing_and_unloaded_on_is_the_rigid_crane():
+def test_elastic_joints_off_adds_nothing_and_unloaded_hanging_on_is_the_rigid_crane():
     run_wall = pytest.importorskip("run_wall")
     springs = pytest.importorskip("springs")
     tcp = {}
@@ -40,7 +40,9 @@ def test_elastic_joints_off_adds_nothing_and_unloaded_on_is_the_rigid_crane():
         w = world.World(opts, ["block_0"], [False], perc, elmod, None)
         names = {w.model.joint(j).name for j in range(w.model.njnt)}
         assert (w.springs is not None) == on and bool(names & set(springs.JOINTS)) == on
-        w.plant.set_state(run_wall.transfer_start(opts, "c0_b0"))
+        q = run_wall.transfer_start(opts, "c0_b0")
+        q[world.PASSIVE] = world.passive.hang(w.plant, q)  # pendulum hanging
+        w.plant.set_state(q)
         if on:
             w.springs.settle()
             np.testing.assert_allclose(w.springs.angles, 0.0, atol=1e-12)

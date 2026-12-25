@@ -7,11 +7,38 @@
     "not_seen": "~/Documents/records_mpc and ~/Documents/control_recordings: not opened."
   },
   "springs": {
-    "base": {"stiffness_N_m_per_rad": 1.27e7, "ci95": [1.227e7, 1.328e7], "signal": "id11 in-plane tilt (truck pitch/roll projected on the slew direction) against the BT unload share over the whole set-down stroke (first contact - 3 s .. load-off), slope per full unload / (880 kg g x reach); through origin, 11 strokes, 9 placements, bootstrap over placements (field_steps.py, fit_springs.py)"},
-    "boom": {"stiffness_N_m_per_rad": 1.121e7, "ci95": [1.012e7, 1.265e7], "signal": "id13 roll - 1.0302 x boom encoder - base tilt, same regression, lever reach + 0.18 m. id12 (boom root, right after the encoder) moves 0 +- 0.7 mrad: no give at the root"},
-    "tele": {"compliance_rad_per_N_m": "a + b q4, a = -1.818e-7 [-3.15e-7, -0.99e-7], b = 3.936e-7 [3.06e-7, 5.62e-7] per m of q4; q4 floored at 0.6 m (shortest 18 Nov stroke)", "signal": "id15 roll - id14 roll (telescope bend), lever = telescope root to the block"},
-    "slew": {"stiffness_N_m_per_rad": 7.81e5, "ci95": [7.05e5, 8.95e5], "signal": "jaws' release, 11 placements: id14 (arm) yaw less truck (id11) less slew encoder against the slew cylinders' torque (127.2 N m/bar x pA - pB less its clamped median), fitted as the spring law y = c dT - beta dy/dt + offset + drift over release - 0.4 .. + 1.9 s; c through origin over placements (slew_field.py). The cylinders' torque is the torque through a spring above the encoder; a second-order response between the two ran onto its frequency bound in 9 of 11 (no dynamics between them). Lumped at the column top: the field's twist grows along the structure (id12 0.64, id13 0.75, id14 1.28, id15 1.08, id16 1.56 mrad per kN m); the arm is the lump's point."},
-    "damping": {"beta_s": 0.005, "rule": "damping = beta x stiffness, all four. Set, not identified: the slew spring law gives beta -0.003 [-0.014, +0.009] s (id14), consistent with 0; the vertical release ringing (1.52 Hz, zeta 0.105 median, boom gyro) is shared with the actuator: the boom encoder carries 58-78 % of the boom IMU's ringing amplitude and 37-62 % of the telescope tip's (measured, 7 releases), and the sim's coupled modes are damped by C3's d (modes.txt). 0.005 s lies inside the slew CI and gives the springs-alone modes zeta 0.01-0.19."},
+    "base": {
+      "stiffness_N_m_per_rad": 12700000.0,
+      "ci95": [
+        12270000.0,
+        13280000.0
+      ],
+      "signal": "id11 in-plane tilt (truck pitch/roll projected on the slew direction) against the BT unload share over the whole set-down stroke (first contact - 3 s .. load-off), slope per full unload / (880 kg g x reach); through origin, 11 strokes, 9 placements, bootstrap over placements (field_steps.py, fit_springs.py)"
+    },
+    "boom": {
+      "stiffness_N_m_per_rad": 11210000.0,
+      "ci95": [
+        10120000.0,
+        12650000.0
+      ],
+      "signal": "id13 roll - 1.0302 x boom encoder - base tilt, same regression, lever reach + 0.18 m. id12 (boom root, right after the encoder) moves 0 +- 0.7 mrad: no give at the root"
+    },
+    "tele": {
+      "compliance_rad_per_N_m": "a + b q4, a = -1.818e-7 [-3.15e-7, -0.99e-7], b = 3.936e-7 [3.06e-7, 5.62e-7] per m of q4; q4 floored at 0.6 m (shortest 18 Nov stroke)",
+      "signal": "id15 roll - id14 roll (telescope bend), lever = telescope root to the block"
+    },
+    "slew": {
+      "stiffness_N_m_per_rad": 781000.0,
+      "ci95": [
+        705000.0,
+        895000.0
+      ],
+      "signal": "jaws' release, 11 placements: id14 (arm) yaw less truck (id11) less slew encoder against the slew cylinders' torque (127.2 N m/bar x pA - pB less its clamped median), fitted as the spring law y = c dT - beta dy/dt + offset + drift over release - 0.4 .. + 1.9 s; c through origin over placements (slew_field.py). The cylinders' torque is the torque through a spring above the encoder; a second-order response between the two ran onto its frequency bound in 9 of 11 (no dynamics between them). Lumped at the column top: the field's twist grows along the structure (id12 0.64, id13 0.75, id14 1.28, id15 1.08, id16 1.56 mrad per kN m); the arm is the lump's point."
+    },
+    "damping": {
+      "beta_s": 0.005,
+      "rule": "damping = beta x stiffness, all four. Set, not identified: the slew spring law gives beta -0.003 [-0.014, +0.009] s (id14), consistent with 0; the vertical release ringing (1.52 Hz, zeta 0.105 median, boom gyro) is shared with the actuator: the boom encoder carries 58-78 % of the boom IMU's ringing amplitude and 37-62 % of the telescope tip's (measured, 7 releases), and the sim's coupled modes are damped by C3's d (modes.txt). 0.005 s lies inside the slew CI and gives the springs-alone modes zeta 0.01-0.19."
+    },
     "springref": "each control tick the rest angle takes the unloaded crane's own weight at the pose (MuJoCo gravity bias of a payload-free model copy / stiffness): without a payload the springs stay at 0 and the unloaded truth is the current model's",
     "stability": "springs-alone modes 0.5-12 Hz; highest x timestep 5e-4 = 0.037 (modes.py)"
   },
@@ -46,5 +73,11 @@
     "Slew: C3 at zero command is a 3.19e5 N m/rad spring at the joint (the crane's encoder side 1.9e6); adding the slew spring makes the sim's whole slew softer still. What the encoder side needs is shown by D, not changed in B/E.",
     "release_transient owns the release ramp; this branch is rebased on its head 24fc70d and does not change its option."
   ],
-  "rules": "Every look at 16 Nov logged in the README. No PREREG test 1 / test 2 scoring. Amendments are committed before any run that uses them. Numbers carry their source; 95 % CIs by bootstrap over walls (placements for field), Clopper-Pearson for rates."
+  "rules": "Every look at 16 Nov logged in the README. No PREREG test 1 / test 2 scoring. Amendments are committed before any run that uses them. Numbers carry their source; 95 % CIs by bootstrap over walls (placements for field), Clopper-Pearson for rates.",
+  "amendment_1": {
+    "when": "2026-12-25, after the first E run (60 walls, crane_mpc efe0fa5), before any E or D_ej run on the amended code and before any scoring",
+    "what": "springs.own_weight takes the unloaded crane's own weight with the pendulum (tip, tilt) at its static hang (one warm-started Newton step per tick on the payload-free copy) instead of at its current swing angles.",
+    "why": "In the first E run 3 of the first 8 store walls failed their first block ('early contact off target', B passes all three): during the in-air settle the in-plane pendulum kept swinging at about 140 mrad/s (0.35 Hz) where B's decays (probe tip rate, store s20). A rest angle that follows the swing puts the tool's swinging moment on the springs with no reaction on the pendulum: a circulatory (non-conservative) coupling that feeds the swing. Spring damping x4 and x10 did not remove it reliably (one wall: x4 passed, x10 still 3 settle timeouts). With the rest angle at the static hang the two failing first blocks (store s20, s23) complete locally.",
+    "consequence": "The first E run and its D_ej are superseded: E and D_ej are rerun on the amended commit; B, B2 and D (option off: springs.py not used) keep running on efe0fa5. The first E run is kept as the diagnosis record (not scored). Test: unloaded with the pendulum hanging, springs at 0 and the TCP equals the rigid crane's."
+  }
 }

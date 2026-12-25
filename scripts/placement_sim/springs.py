@@ -13,14 +13,17 @@ cylinders' torque):
 - slew: the boom root and beyond turning about the slew axis above the encoder (column and the
   structure beyond lumped at the column top), id14 yaw - id11 - encoder
 The springs carry the payload only: each tick their rest angle takes the unloaded crane's own
-weight at the pose, so without a payload they stay at 0 and elastic.py's self-weight bend stays
-the kinematic term it was. Damping is stiffness-proportional, one time constant, set: not
-identified on 18 Nov (slew spring law -0.003 [-0.014, +0.009] s).
+weight at the pose, the pendulum at its static hang (a rest angle following the swing would push
+the springs with no reaction on the pendulum and feed the swing), so without a payload they stay
+at 0 and elastic.py's self-weight bend stays the kinematic term it was. Damping is
+stiffness-proportional, one time constant, set: not identified on 18 Nov (slew spring law
+-0.003 [-0.014, +0.009] s).
 """
 
 import copy
 
 import numpy as np
+from crane_model.mujoco_plant import PASSIVE_INDICES
 
 JOINTS = ("base_spring", "boom_spring", "tele_spring", "slew_spring")
 K_BASE = 1.27e7  # N m/rad, [1.23, 1.33]e7
@@ -76,20 +79,35 @@ class Springs:
         self.scratch = mj.MjData(self.unloaded)
         self.kin = mj.MjData(m)
         self.bias = np.zeros(m.nv)
+        self.pq, self.pd = (a[list(PASSIVE_INDICES)] for a in (plant._qpos, plant._dof))
+        self.hang = None  # unloaded pendulum's static angles, one Newton step per call
 
     def stiffness(self, q4):
         a, b = TELE
         return np.array([K_BASE, K_BOOM, 1.0 / (a + b * max(q4, Q4_FLOOR)), K_SLEW])
 
-    def own_weight(self, qpos):
-        """Gravity bias of the unloaded crane at qpos, on the spring dofs."""
+    def _gravity(self, qpos):
         mj, d = self.mj, self.scratch
-        self.unloaded.opt.gravity[:] = self.model.opt.gravity
         d.qpos[:], d.qvel[:] = qpos, 0.0
         mj.mj_kinematics(self.unloaded, d)
         mj.mj_comPos(self.unloaded, d)
         mj.mj_rne(self.unloaded, d, 0, self.bias)
-        return self.bias[self.dof]
+        return self.bias.copy()
+
+    def own_weight(self, qpos):
+        """Gravity bias of the unloaded crane at qpos's pose, pendulum hanging, on the springs."""
+        self.unloaded.opt.gravity[:] = self.model.opt.gravity
+        x = np.array(qpos, float)
+        if self.hang is not None:
+            x[self.pq] = self.hang
+        force, stiffness = self._gravity(x)[self.pd], np.zeros((2, 2))
+        for j in range(2):
+            x[self.pq[j]] += 1e-5
+            stiffness[:, j] = (self._gravity(x)[self.pd] - force) / 1e-5
+            x[self.pq[j]] -= 1e-5
+        x[self.pq] += np.linalg.solve(stiffness, -force)
+        self.hang = x[self.pq].copy()
+        return self._gravity(x)[self.dof]
 
     def update(self):
         """Stiffness at the stroke, damping with it, rest angle under the own weight (per tick)."""
