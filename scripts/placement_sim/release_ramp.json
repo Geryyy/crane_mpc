@@ -98,5 +98,16 @@
     "code_sha256": {
       "release_transient/divergence.py": "beab27dda569544cb0395f268f80da4b7e03f77d3f6131ce816a555a4fd4123c"
     }
+  },
+  "amendment_4": {
+    "when": "2026-12-25 05:12 CET, after a referee round on the diagnosis, before any score of the option (ramp runs in progress; looked at so far: the slew acceleration step at the swaps of one ramp wall, a mechanism check: -0.010 against -0.340 rad/s2 before)",
+    "registered_rules": "unchanged: A, B, cells, measures, R1-R3 and their scoring (ramp_compare.py base2 -> ramp)",
+    "reading": "R1 and R3 are read next to the null comparison base -> base2 (amendment 3), since a CI can exclude 0 under the null (A0 against base: +0.045 [+0.005, +0.084] mrad, S1). 'No R1' is reported as 'this gradual release does not reduce the release-aligned excursion', not as 'the release rate is not a cause'. R3 including 0 does not show equivalence. 'Upper bound' in 'values' is an assumption, not a bound.",
+    "post_hoc_measures": "report only, release_transient/ramp_posthoc.py on sim_release.py outputs: the largest |slew change| from 0.05 s before the swap (the ramp frees the block 0.21 s before t_release, when 23.5 % of the hold is already gone at t_release - 0.05 s, so the registered release-aligned reference can miss part of a ramp's excursion); C3 force 20 / 80 % times; acceleration step at the swap; first placements separately",
+    "post_hoc_control": "report only: early swap, --release-ramp -0.21 -0.20 (block free at free - 0.21 s, its hold dropped after one 10 ms tick), seeds 20-24 x 3 plans, both cells, fix tree, this machine, after the registered cells; separates the earlier separation from the gradual one",
+    "code_sha256": {
+      "release_transient/sim_release.py": "3f0d2b26653cee96dbbbda41dbe2aa65d5a6cf1fbe58d6e0ab4638a0448c0871 (adds the delivered travel from the logged C3 input, the from-the-swap excursion and ratio-of-means lines; earlier columns unchanged)",
+      "release_transient/ramp_posthoc.py": "42a4849b87e5920946900f81320dbdae39634ab1c9bf7a3b227b813758d356ae"
+    }
   }
 }
