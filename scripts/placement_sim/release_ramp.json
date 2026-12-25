@@ -61,5 +61,30 @@
       "release_transient/sim_release.py": "d36b38a00924b8f1262b1355972369eba15f376d90652655a9d856d02df96e03",
       "release_transient/probe.py": "5ee2f0c494ca4157bdfc2c454b942995aaa27d3996aa73087e8f2f6422cd75e2"
     }
+  },
+  "amendment_2": {
+    "when": "2026-12-25 04:20 CET, before A0 and before any run with the option; both base cells complete (60 walls each)",
+    "seen_before_this_commit": "release_transient sim_release.py and attribution.py on the full base (154 and 153 released placements, 57 walls each; no option): out/sim_release*.{csv,txt}, out/attribution.txt, out/imu_gain.txt (18 Nov). Nothing with the option.",
+    "changes": {
+      "sim_release.py": "C3 slew k from the last --k-scale of the flags line (argparse keeps the last; only the k diagnostic of out/diag_k_prediction.txt carries two); base and ramp cells read as before",
+      "ramp_compare.py": "new: the registered scoring as written above (measures, R1-R3, the registered field intervals); no rule changed",
+      "a0.py": "new: the registered A0 (cmp of the run csv, exact equality of every trace and probe array, flags identical); a fail stops before any ramp run",
+      "run_cell.py": "SEEDS env, default 20-39 as registered (A0: 20-20; k diagnostic: 20-24)",
+      "field_release.py": "--day 16 added; the 18 Nov output is byte-identical to the registered one",
+      "cd_extract.py, imu_extract.py": "--day16-logged gate for 16 Nov bags",
+      "attribution.py, imu_gain.py": "new, diagnosis only, no verdict"
+    },
+    "schedule": "this machine, 2 workers. A: A0 of both cells (fix tree) -> a0.py -> slewq_rs_ramp. B: 16 Nov caches (logged in out/look16.log) -> k diagnostic (out/diag_k_prediction.txt; base tree) -> after A0 passes, slewq_ring_rs_ramp.",
+    "code_sha256": {
+      "release_transient/sim_release.py": "7a020ac085155bb74f3ae345b4eec70c4caa4bb0bd2a6d8256b4bc5fe4d8a23a",
+      "release_transient/ramp_compare.py": "fa1fb6524d9ffce504c28b3f3ef1c5907d875afab8ada9d88d238892864d1214",
+      "release_transient/a0.py": "fc61ff95d24993df2cfafb6e30239b10559d122f052c39cf6e4f632281d4ec7f",
+      "release_transient/run_cell.py": "ee43f30723eeaab3a583796001d7ef1b7bd903859217ffe496220c2068be9435",
+      "release_transient/probe.py": "5ee2f0c494ca4157bdfc2c454b942995aaa27d3996aa73087e8f2f6422cd75e2",
+      "release_transient/field_release.py": "56d94dbb72c931d4c5eb1def98f008225d269cae4a9c14a5b627d90c71cf802c",
+      "release_transient/attribution.py": "c733512fca2565ee1c4a5f74af109620d3adcee66540339e671bdbd20a21a2ac",
+      "release_transient/imu_gain.py": "b8cda7977267547ec0cfc1f2e2f0372221aaa23dc637674f5a714d9c71a79acd",
+      "release_seq/setdown_seq.py": "3a8d1f7627226fde544752a4151106f19e25784704079d68a99e1ae0c77a2863"
+    }
   }
 }
