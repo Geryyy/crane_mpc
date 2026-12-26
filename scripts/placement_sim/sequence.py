@@ -398,6 +398,14 @@ class Sequence:
         self.phase("done")
 
 
+
+
+def load_off_rows(t, lo, n=5):
+    """Rows of [lo - 0.05, lo + 0.05) on the 0.01 s tick grid: offsets -n..n-1 from the load-off row."""
+    i = int(np.argmin(np.abs(t - lo)))
+    return slice(i - n, i + n)
+
+
 gt_descend, gt_lift = 1, 4  # grip_trajectory phases
 
 
@@ -448,8 +456,8 @@ def budget(ev, log, T, yaw_t, A, u):
     Rt = L[s, LOG["R"]].reshape(-1, 3, 3)
     cap = np.mean([R.T @ (meas[:3] - p) for R, p in zip(Rt, L[s, LOG["tcp"]])], axis=0)
 
-    def est(t1, t2):
-        s = rows(t1, t2)
+    def est(t1, t2, s=None):
+        s = rows(t1, t2) if s is None else s
         R = L[s, LOG["R"]].reshape(-1, 3, 3)
         return (L[s, LOG["tcp"]] + R @ cap).mean(axis=0)[:2]
 
@@ -495,7 +503,7 @@ def budget(ev, log, T, yaw_t, A, u):
         put("d_true", Ppre_t - P_t)
         j = np.searchsorted(t, lo - 1)
         out["slew_err_before_lo_mrad"] = 1e3 * (q[j, 0] - q_ref[j, 0])
-        Plo = est(lo - 0.05, lo + 0.05)
+        Plo = est(None, None, load_off_rows(t, lo))
         put("e_td", Plo - Ppre)
         if "refine" in ev:
             R, Rtrue = ev["refine"], ev["truth"]
