@@ -1,0 +1,11 @@
+{
+  "name": "candidate v2, 18 Nov only (user decision: no 16 Nov look)",
+  "tree": "feat/attr-candidate at the commit that adds this file; code = merge fb3ffaa (175ba31 + release-dyn + setdown-tele + replay-springs)",
+  "flags": "elastic_joints E2's flags + --hold-k-scale 5.90 1 1 1 1 (release_dyn GE) + --grip-ik deployed (setdown_tele TE); no arm scale",
+  "seen_before": "each addition alone on these walls and seeds: E2, GE, TE each 3 terms outside (PASS). The combination has not been run.",
+  "cell": "V2: plans wall_2_1_d45, wall_2_1_rot90, wall_2_1_store, seeds 20-39 (60 walls)",
+  "test_2": "tick_window/check_v2t.py --day 18 --seeds 20-39 --tick-solve; pass: at most 3 of 16 terms outside",
+  "test_1": "not rerun: both additions act outside the replayed phases (hold stiffness from controller off; grip IK is planning, the replay uses recorded references), so the springs-on result of test1_springs holds: 1 of 3 testable cells",
+  "checks_report_only": "elastic_joints/sim_checks.py (S1, V1-V3), setdown_tele/v1_like.py, final error and walls completed, paired against E2 on the same walls",
+  "not_frozen": "the unseen recordings stay closed"
+}
