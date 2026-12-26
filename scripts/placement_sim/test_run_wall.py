@@ -48,3 +48,20 @@ def test_hold_k_scale_needs_release_seq_and_positive_scales(flags):
     run_wall.arguments(["wall_2_1_d45", *ok])
     with pytest.raises(SystemExit):
         run_wall.arguments(["wall_2_1_d45", *flags])
+
+
+def test_grasp_com_tilts_the_hang_and_turns_with_the_rotator(tmp_path):
+    f = tmp_path / "com.json"
+    f.write_text('{"wall_2_1_d45": {"c0_b0": [0.05, 0.0]}}')
+    o, (per, el) = run_wall.arguments(["wall_2_1_d45", "--grasp-com", str(f)])
+    w = run_wall.W.World(o, ["a", "b", "c", "d"], [False] * 4, per, el, np.random.default_rng(0))
+    q = np.array([0.1, 0.9, 0.0, 0.7, 0.67, np.pi / 2, 0.0, 0.3])
+    tilt = {}
+    for block, turn, com in zip("abcd", (0, 0, np.pi, np.pi), ((0, 0), o.grasp_com["c0_b0"]) * 2):
+        q[6] = turn
+        w.attach(block, q, com=com)
+        tilt[turn, com[0]] = w.plant.q[5]
+        w.release()
+    d0, d180 = (tilt[k, 0.05] - tilt[k, 0] for k in (0, np.pi))
+    assert abs(d0) == pytest.approx(0.0236, abs=0.003)  # 0.05 m x 880 kg / (m g d) of the tool with block
+    assert d180 == pytest.approx(-d0, abs=1e-3)

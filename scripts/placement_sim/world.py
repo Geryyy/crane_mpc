@@ -285,8 +285,8 @@ class World:
         self.where[block_id] = "placed"
         self.plant.forward()
 
-    def attach(self, block_id, q, yaw_in_hand=0.0, shift=(0.0, 0.0), tilt=0.0):
-        """Crane to `q` (canonical eight), block hanging in the jaws, both at rest."""
+    def attach(self, block_id, q, yaw_in_hand=0.0, shift=(0.0, 0.0), tilt=0.0, com=(0.0, 0.0)):
+        """Crane to `q` (canonical eight), block hanging in the jaws, both at rest; com: --grasp-com, m."""
         m = self.model
         self.carried, self.where[block_id] = block_id, "hand"
         self.hand_pos = np.r_[shift, self.hand_pos[2]]
@@ -300,7 +300,7 @@ class World:
             carry_payload(
                 self.plant,
                 MASS,
-                np.asarray(replay.PAYLOAD_COM, float),
+                np.asarray(replay.PAYLOAD_COM, float) + np.r_[com, 0.0],
                 replay.PAYLOAD_BOX,
             )
         self.payload = self.load = MASS

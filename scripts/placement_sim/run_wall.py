@@ -17,6 +17,7 @@ import contextlib
 import csv
 import importlib
 import io
+import json
 import sys
 import time
 from pathlib import Path
@@ -228,6 +229,12 @@ def arguments(argv):
         "and t_stroke, t_lo, t_release, target, along",
     )
     parser.add_argument(
+        "--grasp-com",
+        type=Path,
+        help="json {plan: {slot: [x, y]}}: the block's centre of mass off the jaw centre, m in the "
+        "mount frame (mass only; the planner keeps the centred load)",
+    )
+    parser.add_argument(
         "--grip-ik",
         choices=("seed", "deployed"),
         default="seed",
@@ -254,6 +261,8 @@ def arguments(argv):
     stiff = options.hold_k_scale
     if stiff is not None and (seq is None or not np.all(np.isfinite(stiff)) or min(stiff) <= 0.0):
         raise SystemExit("--hold-k-scale: needs --release-seq, five finite scales > 0")
+    if options.grasp_com is not None:
+        options.grasp_com = json.loads(options.grasp_com.read_text())[options.plan]
     options.seed = 0 if options.seed is None else options.seed
     options.segments = options.segments or Path.home() / f"cbs_replay_{options.day}"
     return options, modules
@@ -365,6 +374,7 @@ def main(argv=None) -> int:
             else options.grasp_yaw_mean,
             shift,
             rng["tilt"].normal(0.0, options.grasp_tilt_sd),
+            options.grasp_com[slot] if options.grasp_com else (0.0, 0.0),
         )
         first = len(world.log)
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
