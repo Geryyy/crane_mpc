@@ -1,94 +1,134 @@
 {
-  "what": "Release dynamics (PREREG 2026-12-26, item 2): why the simulated slew spring twists too far at the jaws' release (S1) and why the release ringing is off (V2), on 18 Nov. Step 1 (this commit): the diagnosis, field and simulation on the same definitions. Committed before any field-against-simulation number of this protocol is computed. At most one fix for S1 and one for V2, off by default, each registered here with its predictions before its run (amendments). If no fix is justified, that is the result.",
-  "known_before_this_commit": [
-    "elastic_joints / contact_load (cell F = E2 flags + arm k, d x29.1, crane_mpc 82870e2): S1 slew spring largest |change| per kN m released 1.466 [1.447, 1.491] (E2 1.436) against the field's id14 beyond the encoder 1.118 [0.857, 1.407]; V2 boom-rate ringing 1.277 Hz, damping ratio 0.206 (E2 0.933, 0.145) against 1.516 [1.402, 1.588] Hz, [0.075, 0.185].",
-    "The slew spring (7.81e5 N m/rad, = 1.280 mrad per kN m) is the field's id14 release-window spring law (slew_field.py: c 1.281, damping time -0.003 [-0.014, +0.009] s, r2 0.88); spring damping is set at 0.005 s x stiffness. C3 slew 3.19e5 N m/rad at the joint; the crane's encoder moves 0.53 [0.41, 0.63] mrad per kN m at the release.",
-    "The field's release ringing is shared with the actuator: the boom encoder rate carries 58-78 % of the boom IMU's amplitude (ring_encoder.py, 7 releases).",
-    "Looked at before this commit, by eye, no aggregate: time courses of the slew torque, joint and spring at one F wall (wall_2_1_d45_s20, two releases), the boom-plane rates at one F wall (wall_2_1_rot90_s20), and the field's slew torque, encoder and id14 twist at two placements (15-31-09-run1 c0_b0, c0_b1). In the F wall the slew torque swings past its after level and the spring follows it; in the field placements the torque also moves past its after level and the twist follows it.",
-    "16 Nov not looked at. ~/Documents/records_mpc and ~/Documents/control_recordings not opened."
-  ],
-  "data": {
-    "field": "18 Nov, the 11 release placements of release_transient (field_release.py: events from release_seq field_seq.placement, rails 2 mm open = release t_r; caches of release_transient and release_seq, scratch only) and the 7 good release-ringing fits of elastic_joints ringing_18.csv",
-    "sim": "cell F (cds-ebc ~/cbs_attr_replay/cl/runs/F, 60 walls) as the reference; E2 beside it, report only"
+ "what": "Release dynamics (PREREG 2026-12-26, item 2): why the simulated slew spring twists too far at the jaws' release (S1) and why the release ringing is off (V2), on 18 Nov. Step 1 (this commit): the diagnosis, field and simulation on the same definitions. Committed before any field-against-simulation number of this protocol is computed. At most one fix for S1 and one for V2, off by default, each registered here with its predictions before its run (amendments). If no fix is justified, that is the result.",
+ "known_before_this_commit": [
+  "elastic_joints / contact_load (cell F = E2 flags + arm k, d x29.1, crane_mpc 82870e2): S1 slew spring largest |change| per kN m released 1.466 [1.447, 1.491] (E2 1.436) against the field's id14 beyond the encoder 1.118 [0.857, 1.407]; V2 boom-rate ringing 1.277 Hz, damping ratio 0.206 (E2 0.933, 0.145) against 1.516 [1.402, 1.588] Hz, [0.075, 0.185].",
+  "The slew spring (7.81e5 N m/rad, = 1.280 mrad per kN m) is the field's id14 release-window spring law (slew_field.py: c 1.281, damping time -0.003 [-0.014, +0.009] s, r2 0.88); spring damping is set at 0.005 s x stiffness. C3 slew 3.19e5 N m/rad at the joint; the crane's encoder moves 0.53 [0.41, 0.63] mrad per kN m at the release.",
+  "The field's release ringing is shared with the actuator: the boom encoder rate carries 58-78 % of the boom IMU's amplitude (ring_encoder.py, 7 releases).",
+  "Looked at before this commit, by eye, no aggregate: time courses of the slew torque, joint and spring at one F wall (wall_2_1_d45_s20, two releases), the boom-plane rates at one F wall (wall_2_1_rot90_s20), and the field's slew torque, encoder and id14 twist at two placements (15-31-09-run1 c0_b0, c0_b1). In the F wall the slew torque swings past its after level and the spring follows it; in the field placements the torque also moves past its after level and the twist follows it.",
+  "16 Nov not looked at. ~/Documents/records_mpc and ~/Documents/control_recordings not opened."
+ ],
+ "data": {
+  "field": "18 Nov, the 11 release placements of release_transient (field_release.py: events from release_seq field_seq.placement, rails 2 mm open = release t_r; caches of release_transient and release_seq, scratch only) and the 7 good release-ringing fits of elastic_joints ringing_18.csv",
+  "sim": "cell F (cds-ebc ~/cbs_attr_replay/cl/runs/F, 60 walls) as the reference; E2 beside it, report only"
+ },
+ "definitions": {
+  "torque": "slew actuator torque. Field: 127.2 N m/bar x (pA - pB) (/cranedata, modelled conversion); simulation: the C3 slew force (probe tau0). T(t) at an instant: median over +-0.025 s.",
+  "windows": "as field_release.py / sim_release.py: clamped = activation - 0.3 .. - 0.05 s (median), after = t_r + 0.6 .. + 1.5 s (median); released torque T_rel = after - clamped; reference instant t_r - 0.05 s; search window [t_r, t_r + 1.9 s]",
+  "twist": "field: id14 yaw less truck (id11) less slew encoder (field_release.yaw, bias while clamped); simulation: the slew spring angle (springs.npz)",
+  "c": "1.281 mrad per kN m on both sides (the field's id14 law; the simulated spring's own 1/7.81e5 = 1.280)"
+ },
+ "measures_S1": {
+  "S1": "twist largest |change| from the reference per |T_rel|, through origin (as sim_checks.py; field 1.118 by field_release.csv)",
+  "S1_means": "mean |twist largest change| / mean |T_rel| (ratio of means; factorises exactly as c x g x h)",
+  "p": "share of the released torque gone at the reference: (T(t_r - 0.05) - clamped) / T_rel, mean over placements",
+  "g": "torque course: mean |largest change of T from the reference over the search window| / mean |T_rel|",
+  "h": "twist follows torque: mean |twist largest change| / (c x mean |torque largest change|)",
+  "o": "past the after level: mean over placements of (signed largest torque change from the reference, in the direction of T_rel, less (after - T(t_r - 0.05))) / |T_rel|",
+  "mode": "report only: damped sine (elastic_joints ringing.damped, its bands and good-fit rule) on the slew torque and on the twist from t_r + 0.25 s over 2.5 s; frequency, damping ratio, good fits",
+  "joint": "report only: slew encoder (field) / slew joint (simulation) largest |change| per |T_rel|, through origin (S2's)"
+ },
+ "measures_V2": {
+  "share": "encoder share of the release ringing (ring_encoder.py's measure): with the boom-rate fit's frequency and damping held, the amplitude of the damped sine (with offset and slope) on the boom encoder rate over that on the boom rate, from the jaws' shock + 0.25 s over 2.5 s. Field: q2 encoder rate / id13 gyro (7 releases); simulation: dq1 / (dq1 + base + boom spring rates), F placements with a good V2 fit",
+  "f_by_pose": "report only: V2 frequency against the release pose (reach, telescope stroke q4), field and simulation",
+  "modes": "report only, modelled: linear modes of the unloaded crane after the release (elastic_joints modes.py's model: C3 at u = 0 as spring k with the joint damping d, springs with their damping, the pendulum hanging, F's arm scale x29.1) at the field's 7 release poses; the mode with the largest boom-rate share between 0.8 and 2.5 Hz; its frequency, damping ratio, the boom encoder's share, and d ln f / d ln x for x = boom C3 k, arm C3 k, base, boom and telescope springs, the empty tool's mass"
+ },
+ "intervals": "95 % bootstrap, 4000 draws, seed 0: over placements (field), over walls (simulation); differences sim - field from independent draws (seed 1 for the field side).",
+ "decision_S1": {
+  "torque_branch": "g_sim - g_field interval excludes 0 (sim above) and log(g_sim / g_field) is at least half of log(S1_means sim / field): the simulated slew torque swings further from the reference than the crane's -> the cause is in what drives the slew torque at the release (the slew drive's hold, C3, chain); one fix there",
+  "twist_branch": "h_sim - h_field interval excludes 0 and log(h_sim / h_field) is at least half of the log ratio: the spring twists past the torque -> the cause is in the spring's own dynamics (damping, the inertia it carries); one fix there",
+  "neither": "reported; no fix for S1"
+ },
+ "decision_V2": {
+  "split_branch": "the simulated encoder share's interval lies outside the field's (crane 7 releases): the actuator / structure split of the release mode differs -> one fix on the side that is off, from an 18 Nov measured value",
+  "same_split": "the shares overlap: the split is right and the frequency gap is in the mode's total stiffness or inertia -> one fix only if an 18 Nov measured value sets it, otherwise no fix for V2 (reported)",
+  "damping": "the damping ratio is scored with the frequency (V2's rule); a fix that moves the frequency is not tuned on the damping"
+ },
+ "rules": "18 Nov is the fit. 16 Nov only as logged looks (entry in the README before each look). Numbers carry their source, labels measured / derived / modelled / projected. No edit of deployed controller configs, elastic.py constants, springs.py constants or sequence.budget. A fix is a plant option, off by default, bit-identical when off (rerun-null). Scoring of a fix cell with elastic_joints sim_checks.py unchanged (S1, V2; V3 and outcomes report only), paired with F.",
+ "amendment_1": {
+  "when": "2026-12-26, after step 1 was computed (records/analysis_2026-11-18/attribution/release_dyn/diag.py -> out/diag.txt) and after the option commit ac60ef4 (--hold-k-scale, tests 48 of 48 on cds-ebc), before any run with the option. 16 Nov not looked at.",
+  "step1": {
+   "S1": "torque_branch. g (torque largest change per released torque): field 0.899 [0.788, 1.020], F 1.194 [1.144, 1.288], sim - field +0.295 [+0.151, +0.438]; h (twist follows torque) field 0.964, F 0.993, +0.028 [-0.096, +0.174]. log(S1_means F / field) +0.312, of it g 91 %, h 9 %. Inside g: at the reference instant the crane has 0.219 [0.042, 0.359] of its released torque already off, F -0.028 [-0.105, +0.019]; past the after level field 0.223, F 0.343 (difference not resolved). The twist's largest change comes at 0.55 s on the crane (median), 1.17 s in F. The slew encoder moves 0.531 [0.414, 0.634] mrad per kN m, the simulated joint 3.62.",
+   "V2": "split_branch. Boom encoder share of the release ringing: field 0.687 [0.634, 0.739] (7, ring_encoder.txt), F 0.783 [0.779, 0.788] (164), E2 0.779. The simulated boom actuator carries more of the release mode than the crane's.",
+   "reading": "Both point the same way: the simulated crane is soft at its drives while it holds station for the release. The crane's slew moves 0.53 mrad per kN m at its encoder and lets the torque go with the jaws; the simulated slew (C3 at 3.13 mrad per kN m static) stores it in a slow mode against the boom's inertia, so the torque lags the jaws' fade and swings through. The crane's boom carries 0.69 of the release ringing at its encoder, the simulated boom 0.78."
   },
-  "definitions": {
-    "torque": "slew actuator torque. Field: 127.2 N m/bar x (pA - pB) (/cranedata, modelled conversion); simulation: the C3 slew force (probe tau0). T(t) at an instant: median over +-0.025 s.",
-    "windows": "as field_release.py / sim_release.py: clamped = activation - 0.3 .. - 0.05 s (median), after = t_r + 0.6 .. + 1.5 s (median); released torque T_rel = after - clamped; reference instant t_r - 0.05 s; search window [t_r, t_r + 1.9 s]",
-    "twist": "field: id14 yaw less truck (id11) less slew encoder (field_release.yaw, bias while clamped); simulation: the slew spring angle (springs.npz)",
-    "c": "1.281 mrad per kN m on both sides (the field's id14 law; the simulated spring's own 1/7.81e5 = 1.280)"
+  "option": "--hold-k-scale S0..S4 (crane_mpc ac60ef4, off by default, needs --release-seq): C3's k x S per planned axis from Deactivate controller (load-off + off; on an early contact the same call) to Activate controller for the empty lift; d, the lag and every other phase as fitted. That is the phase in which the crane holds station (setpoints zero, then the gripper move's hold) and in which both 18 Nov values below were measured. Scales multiply --k-scale.",
+  "fix_S1": {
+   "cell": "G = F flags + --hold-k-scale 5.90 1 1 1 1",
+   "value": "slew 5.90 = 1 / (0.531 mrad per kN m) / 3.19074e5 N m/rad: the crane's slew encoder largest |change| per released torque at the release, 18 Nov, 11 placements (measured; diag.py 'joint', = field_release.txt's 0.53 [0.41, 0.63]); CI [4.94, 7.57]. A peak-per-torque gain over the release, not an identified static stiffness: it includes the crane's holding controller and the valve at its opening edge, which the simulation's C3 at u = 0 lumps into k.",
+   "why_this_lever": "step 1 puts 91 % of S1's excess in the torque course; the twist follows the torque on both sides. The torque lags because the slew mode (C3 3.19e5 in series with the spring 7.81e5, about 1.0 Hz in F's torque fits) is slow against the jaws' 0.68 s fade. With the crane's encoder-side value the series stiffness rises from 2.27e5 to 5.52e5 N m/rad (mode about 1.5 Hz, the fade then spans about one period) and the torque follows the fade. Diagnostic D (elastic_joints, S3 with k x 5.96 throughout, springs on, 15 walls) gave S1 0.99.",
+   "predictions": {
+    "S1": "1.10, in [0.90, 1.30] (band [0.857, 1.407]: pass)",
+    "g": "in [0.75, 1.00] (field 0.899)",
+    "p": "in [0.12, 0.30] (field 0.219; the fade has 0.235 of the hold off at t_r - 0.05)",
+    "h": "in [0.95, 1.05]",
+    "twist_peak_time": "median in [0.40, 0.90] s (field 0.55, F 1.17)",
+    "joint_per_kNm": "in [0.30, 0.70] (field 0.53, F 3.62)",
+    "released_torque": "mean |.| within 10 % of F's 3.21 kN m (the hold starts after load-off; the clamped torque is built before)",
+    "V2": "unchanged: median f within 0.05 Hz and zeta within 0.03 of F",
+    "side_effects": "V3 on first placements identical to F (the hold starts after load-off); final error on first placements paired |mean| <= 0.5 mm; outcomes: no plan with exact McNemar p < 0.05 against F"
+   }
   },
-  "measures_S1": {
-    "S1": "twist largest |change| from the reference per |T_rel|, through origin (as sim_checks.py; field 1.118 by field_release.csv)",
-    "S1_means": "mean |twist largest change| / mean |T_rel| (ratio of means; factorises exactly as c x g x h)",
-    "p": "share of the released torque gone at the reference: (T(t_r - 0.05) - clamped) / T_rel, mean over placements",
-    "g": "torque course: mean |largest change of T from the reference over the search window| / mean |T_rel|",
-    "h": "twist follows torque: mean |twist largest change| / (c x mean |torque largest change|)",
-    "o": "past the after level: mean over placements of (signed largest torque change from the reference, in the direction of T_rel, less (after - T(t_r - 0.05))) / |T_rel|",
-    "mode": "report only: damped sine (elastic_joints ringing.damped, its bands and good-fit rule) on the slew torque and on the twist from t_r + 0.25 s over 2.5 s; frequency, damping ratio, good fits",
-    "joint": "report only: slew encoder (field) / slew joint (simulation) largest |change| per |T_rel|, through origin (S2's)"
+  "fix_V2": {
+   "cell": "H = F flags + --hold-k-scale 1 1.64 1 1 1",
+   "value": "boom 1.64 = (s_sim / (1 - s_sim)) / (s_field / (1 - s_field)) with s the boom encoder share of the release ringing, field 0.687 (measured, 7 releases), F 0.783 (modelled at the fitted k): the actuator over structure compliance in series, so the scale that moves F's split to the crane's. Derived from the measured share and the 18 Nov springs, not from the frequency. CI from the field share's interval [1.27, 2.08]; with the IMU's 1.030 boom gain read into the field share (0.708) 1.49.",
+   "predictions": {
+    "f": "median boom-rate ringing 1.53 Hz, in [1.40, 1.65] (series model: F's 1.277 x sqrt(1 / (0.783 / 1.64 + 0.217)) = x 1.20; band [1.402, 1.588])",
+    "zeta": "0.15, in [0.12, 0.19] (the boom's joint damping enters less: smaller boom share, higher frequency; band [0.075, 0.185])",
+    "V2": "pass, with zeta near the band's upper edge",
+    "share": "0.69, in [0.64, 0.74]",
+    "S1": "unchanged: within 0.05 of F's 1.466",
+    "side_effects": "as fix_S1"
+   }
   },
-  "measures_V2": {
-    "share": "encoder share of the release ringing (ring_encoder.py's measure): with the boom-rate fit's frequency and damping held, the amplitude of the damped sine (with offset and slope) on the boom encoder rate over that on the boom rate, from the jaws' shock + 0.25 s over 2.5 s. Field: q2 encoder rate / id13 gyro (7 releases); simulation: dq1 / (dq1 + base + boom spring rates), F placements with a good V2 fit",
-    "f_by_pose": "report only: V2 frequency against the release pose (reach, telescope stroke q4), field and simulation",
-    "modes": "report only, modelled: linear modes of the unloaded crane after the release (elastic_joints modes.py's model: C3 at u = 0 as spring k with the joint damping d, springs with their damping, the pendulum hanging, F's arm scale x29.1) at the field's 7 release poses; the mode with the largest boom-rate share between 0.8 and 2.5 Hz; its frequency, damping ratio, the boom encoder's share, and d ln f / d ln x for x = boom C3 k, arm C3 k, base, boom and telescope springs, the empty tool's mass"
+  "acceptance": {
+   "S1_fix": "fix: G's S1 inside [0.857, 1.407] and G's g - field interval contains 0. partial: S1 inside the band and g still above the field, or S1 moves at least half way from F to the band's nearest edge but stays outside. not a fix: otherwise.",
+   "V2_fix": "fix: H passes V2 as registered in elastic_joints.json (median f in [1.402, 1.588], median zeta in [0.075, 0.185], good fits in at least half of the releases) and H's share interval overlaps the field's [0.634, 0.739]. partial: one of f, zeta in its band. not a fix: otherwise.",
+   "scoring": "elastic_joints sim_checks.py unchanged, G or H as E, F as B, N2 as B2; diag.py for g, p, h, share. V3, final error and outcomes report only, paired with F (first placements apart)."
   },
-  "intervals": "95 % bootstrap, 4000 draws, seed 0: over placements (field), over walls (simulation); differences sim - field from independent draws (seed 1 for the field side).",
-  "decision_S1": {
-    "torque_branch": "g_sim - g_field interval excludes 0 (sim above) and log(g_sim / g_field) is at least half of log(S1_means sim / field): the simulated slew torque swings further from the reference than the crane's -> the cause is in what drives the slew torque at the release (the slew drive's hold, C3, chain); one fix there",
-    "twist_branch": "h_sim - h_field interval excludes 0 and log(h_sim / h_field) is at least half of the log ratio: the spring twists past the torque -> the cause is in the spring's own dynamics (damping, the inertia it carries); one fix there",
-    "neither": "reported; no fix for S1"
-  },
-  "decision_V2": {
-    "split_branch": "the simulated encoder share's interval lies outside the field's (crane 7 releases): the actuator / structure split of the release mode differs -> one fix on the side that is off, from an 18 Nov measured value",
-    "same_split": "the shares overlap: the split is right and the frequency gap is in the mode's total stiffness or inertia -> one fix only if an 18 Nov measured value sets it, otherwise no fix for V2 (reported)",
-    "damping": "the damping ratio is scored with the frequency (V2's rule); a fix that moves the frequency is not tuned on the damping"
-  },
-  "rules": "18 Nov is the fit. 16 Nov only as logged looks (entry in the README before each look). Numbers carry their source, labels measured / derived / modelled / projected. No edit of deployed controller configs, elastic.py constants, springs.py constants or sequence.budget. A fix is a plant option, off by default, bit-identical when off (rerun-null). Scoring of a fix cell with elastic_joints sim_checks.py unchanged (S1, V2; V3 and outcomes report only), paired with F.",
-  "amendment_1": {
-    "when": "2026-12-26, after step 1 was computed (records/analysis_2026-11-18/attribution/release_dyn/diag.py -> out/diag.txt) and after the option commit ac60ef4 (--hold-k-scale, tests 48 of 48 on cds-ebc), before any run with the option. 16 Nov not looked at.",
-    "step1": {
-      "S1": "torque_branch. g (torque largest change per released torque): field 0.899 [0.788, 1.020], F 1.194 [1.144, 1.288], sim - field +0.295 [+0.151, +0.438]; h (twist follows torque) field 0.964, F 0.993, +0.028 [-0.096, +0.174]. log(S1_means F / field) +0.312, of it g 91 %, h 9 %. Inside g: at the reference instant the crane has 0.219 [0.042, 0.359] of its released torque already off, F -0.028 [-0.105, +0.019]; past the after level field 0.223, F 0.343 (difference not resolved). The twist's largest change comes at 0.55 s on the crane (median), 1.17 s in F. The slew encoder moves 0.531 [0.414, 0.634] mrad per kN m, the simulated joint 3.62.",
-      "V2": "split_branch. Boom encoder share of the release ringing: field 0.687 [0.634, 0.739] (7, ring_encoder.txt), F 0.783 [0.779, 0.788] (164), E2 0.779. The simulated boom actuator carries more of the release mode than the crane's.",
-      "reading": "Both point the same way: the simulated crane is soft at its drives while it holds station for the release. The crane's slew moves 0.53 mrad per kN m at its encoder and lets the torque go with the jaws; the simulated slew (C3 at 3.13 mrad per kN m static) stores it in a slow mode against the boom's inertia, so the torque lags the jaws' fade and swings through. The crane's boom carries 0.69 of the release ringing at its encoder, the simulated boom 0.78."
-    },
-    "option": "--hold-k-scale S0..S4 (crane_mpc ac60ef4, off by default, needs --release-seq): C3's k x S per planned axis from Deactivate controller (load-off + off; on an early contact the same call) to Activate controller for the empty lift; d, the lag and every other phase as fitted. That is the phase in which the crane holds station (setpoints zero, then the gripper move's hold) and in which both 18 Nov values below were measured. Scales multiply --k-scale.",
-    "fix_S1": {
-      "cell": "G = F flags + --hold-k-scale 5.90 1 1 1 1",
-      "value": "slew 5.90 = 1 / (0.531 mrad per kN m) / 3.19074e5 N m/rad: the crane's slew encoder largest |change| per released torque at the release, 18 Nov, 11 placements (measured; diag.py 'joint', = field_release.txt's 0.53 [0.41, 0.63]); CI [4.94, 7.57]. A peak-per-torque gain over the release, not an identified static stiffness: it includes the crane's holding controller and the valve at its opening edge, which the simulation's C3 at u = 0 lumps into k.",
-      "why_this_lever": "step 1 puts 91 % of S1's excess in the torque course; the twist follows the torque on both sides. The torque lags because the slew mode (C3 3.19e5 in series with the spring 7.81e5, about 1.0 Hz in F's torque fits) is slow against the jaws' 0.68 s fade. With the crane's encoder-side value the series stiffness rises from 2.27e5 to 5.52e5 N m/rad (mode about 1.5 Hz, the fade then spans about one period) and the torque follows the fade. Diagnostic D (elastic_joints, S3 with k x 5.96 throughout, springs on, 15 walls) gave S1 0.99.",
-      "predictions": {
-        "S1": "1.10, in [0.90, 1.30] (band [0.857, 1.407]: pass)",
-        "g": "in [0.75, 1.00] (field 0.899)",
-        "p": "in [0.12, 0.30] (field 0.219; the fade has 0.235 of the hold off at t_r - 0.05)",
-        "h": "in [0.95, 1.05]",
-        "twist_peak_time": "median in [0.40, 0.90] s (field 0.55, F 1.17)",
-        "joint_per_kNm": "in [0.30, 0.70] (field 0.53, F 3.62)",
-        "released_torque": "mean |.| within 10 % of F's 3.21 kN m (the hold starts after load-off; the clamped torque is built before)",
-        "V2": "unchanged: median f within 0.05 Hz and zeta within 0.03 of F",
-        "side_effects": "V3 on first placements identical to F (the hold starts after load-off); final error on first placements paired |mean| <= 0.5 mm; outcomes: no plan with exact McNemar p < 0.05 against F"
-      }
-    },
-    "fix_V2": {
-      "cell": "H = F flags + --hold-k-scale 1 1.64 1 1 1",
-      "value": "boom 1.64 = (s_sim / (1 - s_sim)) / (s_field / (1 - s_field)) with s the boom encoder share of the release ringing, field 0.687 (measured, 7 releases), F 0.783 (modelled at the fitted k): the actuator over structure compliance in series, so the scale that moves F's split to the crane's. Derived from the measured share and the 18 Nov springs, not from the frequency. CI from the field share's interval [1.27, 2.08]; with the IMU's 1.030 boom gain read into the field share (0.708) 1.49.",
-      "predictions": {
-        "f": "median boom-rate ringing 1.53 Hz, in [1.40, 1.65] (series model: F's 1.277 x sqrt(1 / (0.783 / 1.64 + 0.217)) = x 1.20; band [1.402, 1.588])",
-        "zeta": "0.15, in [0.12, 0.19] (the boom's joint damping enters less: smaller boom share, higher frequency; band [0.075, 0.185])",
-        "V2": "pass, with zeta near the band's upper edge",
-        "share": "0.69, in [0.64, 0.74]",
-        "S1": "unchanged: within 0.05 of F's 1.466",
-        "side_effects": "as fix_S1"
-      }
-    },
-    "acceptance": {
-      "S1_fix": "fix: G's S1 inside [0.857, 1.407] and G's g - field interval contains 0. partial: S1 inside the band and g still above the field, or S1 moves at least half way from F to the band's nearest edge but stays outside. not a fix: otherwise.",
-      "V2_fix": "fix: H passes V2 as registered in elastic_joints.json (median f in [1.402, 1.588], median zeta in [0.075, 0.185], good fits in at least half of the releases) and H's share interval overlaps the field's [0.634, 0.739]. partial: one of f, zeta in its band. not a fix: otherwise.",
-      "scoring": "elastic_joints sim_checks.py unchanged, G or H as E, F as B, N2 as B2; diag.py for g, p, h, share. V3, final error and outcomes report only, paired with F (first placements apart)."
-    },
-    "cells": {
-      "G, H": "60 walls each (3 plans x seeds 20-39, release_transient probe + spring probe), cds-ebc tree ac60ef4 (+ this amendment), 3 workers each",
-      "N2": "rerun-null: F's flags on this tree, option off, 5 walls (d45 and rot90 seeds 20-21, store seed 20); expected bit-identical to F in every array of trace, probe and springs (the tick-window merge changes only the budget's csv columns)",
-      "GH": "report only, if the host allows after G, H, N2: both scales together, 60 walls"
-    }
+  "cells": {
+   "G, H": "60 walls each (3 plans x seeds 20-39, release_transient probe + spring probe), cds-ebc tree ac60ef4 (+ this amendment), 3 workers each",
+   "N2": "rerun-null: F's flags on this tree, option off, 5 walls (d45 and rot90 seeds 20-21, store seed 20); expected bit-identical to F in every array of trace, probe and springs (the tick-window merge changes only the budget's csv columns)",
+   "GH": "report only, if the host allows after G, H, N2: both scales together, 60 walls"
   }
+ },
+ "amendment_2": {
+  "when": "2026-12-26 11:35 CET, before any run on E2's flags with the option (cells GE, HE, NE)",
+  "why": "lead update: the arm fix (contact_load cell F, arm k and d x 29.1) fails PREREG test 2 on 18 Nov (5 terms outside; E2 3, pass), so the candidate base is E2's flags (springs on, no arm fix). F-based cells G and H become report only; they were stopped at 24 and 26 of 60 walls (11:23 CET) and are scored as they are, not rerun.",
+  "seen_before_this_amendment": "step 1 (diag.txt: E2 S1 1.436, g 1.133, h 0.991, p -0.006, joint 3.550, share 0.779; V2 0.933 Hz, zeta 0.145); post hoc course.py (field twist does not follow its torque), boomstep.py (the crane's boom load drops a further 0.12 of the set-down step at the release, F -0.01, E2 0.05), bags.py; the F-based partial cells: G (24 walls) S1 1.368 against F's 1.471 on the same walls, V2 1.05 Hz / 0.27; H (26 walls) V2 1.44 Hz / 0.13, S1 1.460.",
+  "base": "E2 = ej/runs/E2/flags.txt (F's flags without --k-scale / --d-scale), tree 14bbeff, 60 walls. Every comparison of amendment 1 that names F as the base names E2 instead; acceptance and band unchanged.",
+  "fix_S1": {
+   "cell": "GE = E2 flags + --hold-k-scale 5.90 1 1 1 1",
+   "value": "5.90, unchanged (amendment 1: from the crane's slew encoder and C3's fitted slew k; does not depend on the base)",
+   "predictions": {
+    "S1": "1.34, in [1.25, 1.42] (E2 1.436; G on F moved S1 by -0.10 on 24 walls); band [0.857, 1.407]: pass expected only narrowly",
+    "g": "in [0.98, 1.12] (E2 1.133, field 0.899): still above the field",
+    "p": "in [0.04, 0.15]",
+    "h": "in [0.95, 1.05]",
+    "twist_peak_time": "median in [0.50, 0.80] s",
+    "joint_per_kNm": "in [0.45, 0.70] (field 0.53, E2 3.55)",
+    "released_torque": "mean |.| within 10 % of E2's 3.55 kN m",
+    "V2": "f median in [0.80, 1.05] Hz (G on F moved d45 from 1.28 to 1.04); no pass",
+    "verdict_expected": "partial (S1 in band, g above the field) or not a fix if S1 lands above 1.407"
+   }
+  },
+  "fix_V2": {
+   "cell": "HE = E2 flags + --hold-k-scale 1 1.61 1 1 1",
+   "value": "boom 1.61 = (0.779 / 0.221) / (0.687 / 0.313): amendment 1's rule with E2's share 0.779 in place of F's 0.783; CI from the field share's interval [1.25, 2.04]; with the 1.030 IMU gain 1.45",
+   "predictions": {
+    "f": "1.06 Hz, in [0.95, 1.20] (H on F gave x 1.12 of F; E2 0.933); band [1.402, 1.588]: f fails",
+    "zeta": "0.10, in [0.07, 0.14] (H on F x 0.62); in band",
+    "V2": "partial expected (zeta in band, f not)",
+    "share": "0.69, in [0.64, 0.74]",
+    "S1": "within 0.05 of E2's 1.436"
+   }
+  },
+  "side_effects": "report only, paired with E2: V3 first placements identical (the option acts from load-off); first-placement final error paired |mean| <= 0.5 mm; no plan with exact McNemar p < 0.05; slew-stop part (tick_window check_v2t.py --day 18 --seeds 20-39 --tick-solve, c_s RMS along / across) within 2 mm of E2's 15.0 / 12.0 (field 13.2 / 12.6): the option does not act in the air, only through the wall's history",
+  "scoring": "sim_checks.py unchanged, GE or HE as E, E2 as B, NE as B2; diag.py for g, p, h, share; check_v2t.py for the slew-stop part",
+  "cells": {
+   "GE, HE": "60 walls each (3 plans x seeds 20-39), 3 workers each, tree c00bbdd (code) labelled with this commit",
+   "NE": "rerun-null: E2 flags on this tree, option off, 5 walls (d45 and rot90 seeds 20-21, store seed 20); expected bit-identical to E2 in every array of trace, probe and springs; csv budget columns may differ (tick-window merge 749d5c0 is in this tree, not in 14bbeff)",
+   "GHE": "report only, both scales together on E2's flags, only if the host allows after GE, HE, NE",
+   "G, H, N2, GH": "F-based: G and H stopped and report only; N2 and GH not run"
+  }
+ }
 }
