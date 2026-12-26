@@ -72,5 +72,21 @@
    ]
   ],
   "cells": "F (contact_load, rows on disk) and T; pass if the cell's estimate lies inside the band; the springs' stiffness unchanged (base 1.27e7, boom 1.121e7)"
+ },
+ "amendment_2": {
+  "when": "2026-12-26, after cells T and N2 finished and before any of their results was computed (only a sanity check that T's stroke reference moves: +25..+30 mm on one wall), before the run of TE",
+  "why": "lead update: the arm fix (x29.1) fails registered test 2 on 18 Nov (tick_window/check_v2t.py: E2 3 terms outside PASS, F 5 outside FAIL), so the candidate base is E2's flags (springs on, no arm fix). T (F's flags) and N2 stay as registered and are reported only.",
+  "cell": "TE: E2's flags (cds-ebc ~/cbs_attr_replay/ej/runs/E2/flags.txt = F's flags less --k-scale / --d-scale) + --grip-ik deployed, 3 plans x seeds 20-39, tree 1e58f29, 7 workers. NE (rerun-null, option off): E2's flags on tree 1e58f29, 5 walls (d45 s20-21, rot90 s20-21, store s20), against E2 (14bbeff) arrays and csv.",
+  "base": "E2 (cds-ebc ~/cbs_attr_replay/ej/runs/E2): base excess and paired comparisons against E2; F reported beside.",
+  "predictions_TE": {
+   "P1_reference": "window reference change in [+5, +14] mm",
+   "P2_travel": "telescope travel in [+4, +12] mm; integrated JTC output below half the travel",
+   "P3_pivot": "pivot radial travel up (paired TE - E2 > +3 mm); E2 is already above the field (+25 against +11), so TE lies further above it",
+   "P4_tip": "pendulum tip change more negative (paired < -2 mrad), away from the field (E2 -21 against -11.4)",
+   "P5_base": "base moment per share not reduced: paired TE - E2 in [-0.005, +0.020]",
+   "P6_radial": "radial / vertical pivot force not less negative: paired TE - E2 <= +0.010"
+  },
+  "acceptance_Q3": "as amendment 1 with E2 as the base: explained if TE - field contains 0 and paired TE - E2 excludes 0 below; partial if paired excludes 0 below but TE - field excludes 0; not explained if paired contains 0 or lies above 0.",
+  "V1": "step3_band scores E2 and TE as well as F and T (all report the same band; E2 and TE are the candidate-relevant cells)."
  }
 }
