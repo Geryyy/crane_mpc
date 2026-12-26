@@ -1,0 +1,49 @@
+{
+  "what": "Step 1 of the contact-load diagnosis (PREREG 2026-12-26): after first contact, does the simulation load the boom, the base and the slew more than the crane does, measured on the same definitions on both sides? Committed before any field-against-simulation ratio of this protocol is computed. Step 2 (one fix, off by default) and step 3 (re-score of the springs, stiffness unchanged) get their own entries here before their runs.",
+  "known_before_this_commit": [
+    "elastic_joints (14bbeff, run E2): V1 base 1.08e7 against [1.23e7, 1.33e7] N m/rad (fail), boom 1.02e7 against [1.01e7, 1.27e7] (pass at the edge); post hoc the wall's contact moment on the boom per full unload is 1.07-1.17 x block weight x TCP lever, equal to set over effective boom stiffness by reach bin.",
+    "sim_checks.py regresses the spring angles on world.load, which is a 0.3 s first-order low-pass of the block's vertical support (world.LOAD_TAU), first contact = that signal first below 90 %. The field fit (field_steps.py) regresses on the behaviour tree's effort share, first contact = its last crossing of 10 %.",
+    "On the crane the behaviour tree's boom effort is /joint_states effort of theta2_boom_joint. One sample looked at: slew effort -152.7 N m = 127.2 N m/bar x -1.2 bar, so the hardware publishes pressure torques; if the boom's is too (checked in step 1), the share is the measured boom moment over 880 g r by construction.",
+    "release_transient: slew pA-pB on the crane -19.3 bar at first contact, -24.4 at load-off, -23.5 clamped; the simulation (S1, no springs) builds -2.55 [-3.05, -2.05] kN m after first contact against the crane's -0.54 [-1.61, +0.68]. release_seq: the simulation's first-contact-to-load-off interval is 1.15-1.29 s shorter than the field's.",
+    "Nothing of the quantities below has been computed on either side for this protocol."
+  ],
+  "data": {
+    "field": "18 Nov host bags, the 11 set-down strokes of elastic_joints/out/field_steps_18.csv (9 placements; the strokes V1's stiffness was fitted on). /cranedata hydraulic sw, ha, ka, sa p_a/p_b (log time); /joint_states positions and efforts by name; /cbs/status/load_off (effort, reference, unload, r). Read in place, caches in scratch only.",
+    "sim": "cell E2 on cds-ebc (~/cbs_attr_replay/ej/runs/E2: springs on, crane_mpc 14bbeff, S1 + release sequence + ramp, 18 Nov tilt, 3 plans x seeds 20-39): V1's population (status ok, released, with a load-off). Report only: cell B (springs off, efe0fa5). Existing probe files (C3 force, plant joints, carried load, spring angles every 10 ms); no new run for step 1 unless a check below fails.",
+    "seen": "16 Nov is not used in step 1. ~/Documents/records_mpc and ~/Documents/control_recordings are not opened."
+  },
+  "definitions": {
+    "window": "first contact .. load-off. First contact: the last crossing of the effort share above 0.10 before load-off (completion16 field_fk.strokes), on both sides. Load-off: field the behaviour tree's event (last status message of the stroke); simulation the run's t_lo.",
+    "grid": "0.1 s. Field: the behaviour tree's status messages (its own share and timing), /cranedata averaged over +-0.05 s, /joint_states interpolated. Simulation: probe rows nearest to a 0.1 s grid from first contact to load-off.",
+    "effort_share": "u_eff = (reference - boom effort) / (880 kg g r). Field: logged. Simulation: recomputed as world.LoadOff does it: boom effort = the boom actuator force, reference = its median over [t_stroke, t_stroke + 0.5 s), r = horizontal distance boom joint anchor -> TCP (rigid FK of the plant joints). Check: the recomputed share at t_lo is >= 0.8 in at least 95 % of placements.",
+    "load_moments": "actuator torque less the payload-free crane's own weight at the pose (placement-sim plant replay.build, payload 0, pendulum at its static hang, the bag's / cell's truck tilt as gravity): slew S, boom B, arm A (N m), telescope T (N). Field: crane_model.pressure.actuated_force_from_pressure of the four axes at (q2, q3); the slew row is 127.2 N m/bar (checked). Simulation: probe C3 force tau0..tau3.",
+    "pivot_force": "dF, the change of the force the pendulum puts on the crane at the tip joint's anchor, three components in K0, solved per sample from (dS, dB, dA) = -J^T dF, J the translational Jacobian of the telescope body at that anchor in the canonical slew, boom, arm columns (rigid plant at the pose, same model both sides); changes from the first-contact sample. V = component along -gravity, H_r horizontal along the boom direction, H_t horizontal across it. u_V = V / (880 kg g). Check, report only: dT against -J_tele^T dF.",
+    "base_moment": "moment of dF about the simulation's base-tilt axis (horizontal through the origin of moved_with_q1, its -y axis: springs.py's base hinge). Simulation check, report only: K_BASE x change of the base spring angle.",
+    "levers": "lever_boom = horizontal boom joint anchor -> TCP, reach = horizontal slew axis -> TCP, both at first contact (as field_steps.py / sim_checks.py). W = 880 kg x 9.81 m/s2."
+  },
+  "quantities": {
+    "per_setdown": "OLS slope with intercept over the window samples against u_eff: kappa = slope of u_V (vertical transfer per effort share; 1/kappa = boom moment per vertical transfer over W x r); rho_base = slope of the base moment / (W reach); rho_slew = slope of S / (W reach). Reported beside them: R_B = slope of -B / (W lever_boom) (about 1 by construction on the crane, a definition check); H_r / V and H_t / V (slopes against u_V); plain changes first contact -> load-off of B, S (kN m) and u_eff, u_V.",
+    "side_value": "mean over set-downs; 95 % interval: bootstrap 4000 draws, field over placements (seed 0), simulation over walls (seed 0); difference sim - field from independent draws (field seed 1)."
+  },
+  "validation": "On the simulation the decomposition must recover the true vertical transfer: kappa from the C3 forces against kappa_true, the slope of the unfiltered support share (support_z / W, obtained by inverting world.load's 0.3 s filter tick by tick) on u_eff; required |kappa - kappa_true| <= 0.05 (mean over placements). If it fails, boom and base are 'not identifiable from the field': step 3 scores V1 both on the registered definition and on the effort share, no branch is claimed for them.",
+  "decision": {
+    "quantities": "boom: kappa; base: rho_base; slew: |rho_slew|.",
+    "equal": "95 % interval of (sim - field) contains 0 -> V1's moment definition caused that spring's V1 failure: step 3 re-scores V1 with the measured moment on both sides (the effort share, the field fit's own definition; springs unchanged). For the slew: its post-contact load is not what fails S1 (reported).",
+    "sim_above": "the simulation loads more (kappa_sim < kappa_field; rho_base,sim > rho_base,field; |rho_slew,sim| > |rho_slew,field|), interval excludes 0 -> the simulation pushes too hard: find the cause among the candidates; at most one fix (step 2).",
+    "sim_below": "reported; neither branch."
+  },
+  "candidates_if_sim_above": {
+    "controller_drives_after_contact": "reference keeps descending (stroke to place_z - 0.20) and integral action builds force while the block is held: JTC reference, error and command from first contact to load-off against the field's /controller_state and compensated setpoints",
+    "load_off_instant": "the share's course against time; first contact -> load-off interval both sides",
+    "contact_friction": "H_t / V and H_r / V both sides; the slew torque built after first contact against the joint's travel",
+    "contact_stiffness": "the block's descent after first contact (simulation) against the field's tip descent",
+    "spring_rest_angle": "the rest angle's change over the window against the spring change (elastic_joints v1_budget: 1 %)",
+    "slew_zero_command_hold": "C3 slew force with the delivered command at zero in the window",
+    "test_order": "first on the existing probe data; at most one diagnostic run per candidate (cds-ebc, at most 15 walls) to confirm a mechanism before the fix's protocol entry."
+  },
+  "report_only": [
+    "V1's simulated excess split: V1 slopes on the filtered support share (registered) against the unfiltered one (filter lag) and against u_eff (measured moment); window sensitivity (V1's first contact - 3 s .. load-off; the simulation's true-share first contact).",
+    "the same quantities on cell B (springs off)."
+  ],
+  "rules": "18 Nov is the fit; 16 Nov not looked at in step 1. Numbers carry their source; labels measured / modelled / derived. No edit of deployed controller configs, elastic.py constants or sequence.budget. Amendments are committed here before the computation they change."
+}
