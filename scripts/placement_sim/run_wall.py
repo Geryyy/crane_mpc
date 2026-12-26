@@ -247,6 +247,13 @@ def arguments(argv):
         "waypoint descents: after its PI recovery hold",
     )
     parser.add_argument(
+        "--crane-settings",
+        action="store_true",
+        help="settings and order of 18 Nov: boom integral gain 0.05, pace of the corrections per plan, one scan "
+        "then joints, frozen offset in the level entry, 1.5 m lifts (empty in 5 s), planner told the load read at "
+        "the pickup, goal and settle waits, approval waits, one retry; needs --idle-off --release-seq",
+    )
+    parser.add_argument(
         "--grip-ik",
         choices=("seed", "deployed"),
         default="seed",
@@ -281,6 +288,10 @@ def arguments(argv):
         raise SystemExit("--hold-k-scale: needs --release-seq, five finite scales > 0")
     if options.boom_play is not None and not (options.elastic_joints and options.boom_play > 0.0):
         raise SystemExit("--boom-play: > 0 rad, with --elastic-joints")
+    if options.crane_settings:
+        if not options.idle_off or seq is None or options.measure != "absolute":
+            raise SystemExit("--crane-settings: needs --idle-off, --release-seq, --measure absolute")
+        options.boom_i = 0.05
     if options.grasp_com is not None:
         options.grasp_com = json.loads(options.grasp_com.read_text())[options.plan]
     if options.in_hand_offset is not None:

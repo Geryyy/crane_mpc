@@ -123,3 +123,68 @@ def test_idle_off_waits_with_the_controller_off():
     assert [t for t, _ in w.calls] == pytest.approx([0.0, 0.0, 1.0, 1.0, 1.6, 3.1], abs=0.011)  # 0.5 s of recovery
     seq.execute(traj, SimpleNamespace(state="landed", max_above=0.1))  # stroke: the release switches it
     assert [c for _, c in w.calls[-3:]] == ["on", "go", "stop"]
+
+
+def crane(plan="wall_2_1_d45"):  # --crane-settings on the stub clock; requested moves in seq.asked
+    seq = clocked(np.zeros(4))
+    seq.o = SimpleNamespace(slow_down=1, plan=plan, crane_settings=True, idle_off=True, release_seq=[], absolute_placement=False)
+    new = sequence.Sequence(seq.w, None, seq.o)
+    seq.sd_fine, seq.crane = new.sd_fine, new.crane
+    seq.w.carried, seq.w.fk_tcp = "b", lambda: (np.array([seq.w.t, 0.0, 2.0]), np.eye(3))
+    seq.ev |= {"passes": [], "retry": "", "goal_misses": 0}
+    seq.asked = []
+    seq.mv = SimpleNamespace(grip=lambda q, xyz, yaw, phase, sd: seq.asked.append((phase, sd)) or "traj")
+    del seq.measure
+    return seq
+
+
+def test_crane_settings_one_scan_then_the_joints():
+    seq, scans = crane(), []
+
+    def lidar(block, window):  # one ask in the jaws: the first finds nothing, the second 0.1 m off the TCP
+        seq.run(window)
+        scans.append(seq.w.t)
+        if len(scans) == 1:
+            raise sequence.PlaceFailed("no detection")
+        return np.r_[seq.w.t + 0.1, 0.0, 1.0, 0.3]
+
+    inner = seq.measure
+    seq.measure = lambda block, window: lidar(block, window) if window == 0.1 else inner(block, window)
+    m = seq.measure("b", 2.7)
+    np.testing.assert_allclose(m, [0.2 + np.mean(0.1 * np.arange(1, 28)) + 0.1, 0.0, 1.0, 0.3], atol=1e-9)
+    seq.from_joints(0.5)
+    assert len(scans) == 2 and seq.w.t == pytest.approx(3.4)
+
+
+@pytest.mark.parametrize("plan, fine", [("wall_2_1_d45", 0.5), ("wall_2_1_store", 1.0)])
+def test_crane_settings_pace_per_leg(plan, fine):
+    seq = crane(plan)
+    seq.execute, seq.settle = lambda *_: None, lambda *_: True
+    seq.cmds = []
+    seq.descend([0, 0], 1.0)
+    seq.descend([0, 0], 1.0, fine=True)
+    seq.lift(loaded=True)
+    seq.lift(loaded=False)
+    assert seq.asked == [(1, 1), (1, fine), (4, 3.0), (4, 1.0)]
+
+
+@pytest.mark.parametrize("fails", [1, 2])
+def test_crane_settings_failed_approach_is_flown_once_more(fails):
+    seq, flown = crane(), []
+    seq.hold = seq.pickup_offset = seq.entry = lambda *_: None
+    seq.stroke = lambda: "landed"
+    seq.release = lambda *_: flown.append("released")
+
+    def approach(_):
+        flown.append("approach")
+        if len(flown) <= fails:
+            raise sequence.PlaceFailed("in-air height")
+        return True
+
+    seq.approach = approach
+    if fails == 2:
+        with pytest.raises(sequence.PlaceFailed):
+            seq._place()
+    else:
+        seq._place()
+    assert flown == ["approach"] * 2 + ["released"] * (fails == 1)

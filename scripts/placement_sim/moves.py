@@ -39,6 +39,8 @@ class Moves:
         )
         self.model = self.planner.model
         self.cfg = gt.GripTrajectoryConfig()
+        if getattr(options, "crane_settings", False):
+            self.cfg.lift_height = 1.5  # m, 18 Nov grip_traj_server log
         self.deployed_ik = None
         if getattr(options, "grip_ik", "seed") == "deployed":
             import deployed_ik
@@ -115,17 +117,21 @@ class Moves:
         )
         return (res.times, res.q_traj, res.qd_traj) if res.success else None
 
-    def a2b(self, q, dq_u, block_xyz, tool_yaw):
-        """Planner transfer loaded to a block centre: (times, q8, dq8, effort8) or raises."""
+    def a2b(self, q, dq_u, block_xyz, tool_yaw, com=None):
+        """Planner transfer loaded to a block centre: (times, q8, dq8, effort8) or raises.
+        com: load position told to the planner, m in K8; default centred."""
         start = Start(
             q=np.asarray(q, float), dq_a=np.zeros(len(PLANNED)), dq_u=np.asarray(dq_u)
         )
         goal = np.asarray(block_xyz, float) + np.array([0.0, 0.0, GRIP_Z])
+        payload = self.payload
+        if com is not None:  # crane_planning a2b.py: a point mass
+            payload = Payload(MASS, com, np.zeros((3, 3)), True)
         plan = self.planner.plan(
             start,
             goal,
             tool_yaw,
-            payload=self.payload,
+            payload=payload,
             scene=[],
             avoid_collisions=True,
             speed_scale=self.speed_scale,

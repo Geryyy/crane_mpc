@@ -12,6 +12,7 @@ ends the wall (no retry from the transfer). K0 throughout; targets are block cen
 `--pickup-shift`: the field's pickup -> first in-air pass offset change the sim lacks, per grasp;
 `scan` biases the pickup reading, `motion` moves the block in the jaws before the approach,
 `mixed` (18 Nov): radial misread, tangential motion.
+`--crane-settings`: what the crane's tree did on 18 Nov where the above differs.
 """
 
 import numpy as np
@@ -36,6 +37,12 @@ RELEASE_SEQ = {
 # --idle-off: WaitForMoveComplete "PI recovery hold", boom arm telescope (fcb6834)
 RECOVER_TOL = np.array([0.005, 0.005, 0.02])  # rad, rad, m; hold_tolerance
 RECOVER_RATE, RECOVER_S, RECOVER_MAX = 0.01, 0.5, 10.0  # rad/s (m/s), s, s
+# --crane-settings, 18 Nov log (measured_base/settings/crane_steps.csv)
+FINE_PACE = {"wall_2_1_d45": 0.5}  # x slow_down: corrections, entry b, re-flies; the tree changed after this wall
+WAIT_S = 2.2  # s, plan + approval press before a move, controller off: median of 55
+GOAL_S = 0.2  # s, goal reached -> controller off
+SCAN_S = 17.0  # s, two asks of 8 s for one detection
+COM_CLAMP = 0.10  # m, subtree_pick_block
 IN_HAND_SD = np.array([0.005, 0.025])  # m, radial / tangential, per grasp
 # grasp_offset/offsets.csv first_air - pickup, n 26, less the sim's own (v6 -13 +- 19 / +3 +- 33)
 PICKUP_SHIFT_MEAN = np.array([0.0, 0.027])  # m; tan field +29; radial mean flips sign by day
@@ -60,6 +67,9 @@ class Sequence:
         self.w, self.mv, self.o, self.rng = world, moves, options, rng
         self.sd = options.slow_down
         self.within = getattr(options, "in_air_exit", WITHIN)
+        self.crane = getattr(options, "crane_settings", False)
+        self.tol = 0.05  # rad (m), ex_goal_tolerance; lifts 0.20, entry 0.02
+        self.sd_fine = self.sd * (FINE_PACE.get(options.plan, 1.0) if self.crane else 1.0)
 
     # --- primitives --------------------------------------------------------
 
@@ -75,6 +85,8 @@ class Sequence:
         """Play a trajectory; with a watch, stop on load-off. Returns the watch state or None."""
         times, q, dq, *eff = traj
         off = getattr(self.o, "idle_off", False)
+        if self.crane and not self.w.jtc_on:
+            self.run(WAIT_S)
         if off:  # Activate controller
             self.w.controller(True)
         self.w.watch = watch
@@ -92,12 +104,18 @@ class Sequence:
                 self.w.stop()
             state = None if watch is None else watch.state
             if off and state is None and (watch is None or watch.max_above < 0.0):  # not the stroke
+                if self.crane:
+                    self.ev["goal_misses"] += not self.run(5.0, self.arrived)  # goal_time
+                    self.run(GOAL_S)
                 if watch is not None:
                     self.recover()
                 self.w.controller(False)
             return state
         finally:
             self.w.watch = None
+
+    def arrived(self):
+        return np.abs(self.w.feedback()[0] - self.w.track.q[-1]).max() < self.tol
 
     def recover(self):
         """Hold until boom, arm, telescope are back on the goal and still (--idle-off)."""
@@ -118,7 +136,9 @@ class Sequence:
         since = [self.w.t]
 
         def calm():
-            if np.abs(self.w.plant.dq[[4, 5]]).max() > bound:
+            if np.abs(self.w.plant.dq[[4, 5]]).max() > bound or (
+                self.crane and np.abs(self.w.feedback()[1]).max() > RECOVER_RATE
+            ):
                 since[0] = self.w.t
             return self.w.t - since[0] >= hold_s
 
@@ -135,6 +155,8 @@ class Sequence:
         request prior); a scan that misses the reference, or no reference (course start, plan
         targets), reads absolute (n_abs).
         """
+        if self.crane and block == self.w.carried and not ground and window > 0.1:
+            return self.measure_in_hand(block, window)
         w, out = self.w, []
         ref = None if ground or self.o.measure == "absolute" else self.ref
         for _ in range(max(1, int(round(window / 0.1)))):
@@ -163,9 +185,34 @@ class Sequence:
             out[:2] += radial(w.fk_tcp()[0][:2]).T @ self.bias
         return out
 
-    def descend(self, xy, z):
+    def measure_in_hand(self, block, window):
+        """SubTreeMeasureInHand: one scan gives the block in the TCP frame, the joints carry it."""
+        end = self.w.t + SCAN_S
+        while True:
+            try:
+                m = self.measure(block, 0.1)
+                break
+            except PlaceFailed:
+                if self.w.t > end:
+                    raise
+        p, R = self.w.fk_tcp()
+        self.in_hand = R.T @ (m[:3] - p), m[3] - np.arctan2(R[1, 0], R[0, 0])
+        return self.from_joints(window)
+
+    def from_joints(self, window):
+        """MeasureBlockFromGripper: TCP x the last in-hand offset, mean over `window` s at 10 Hz."""
+        c, yaw = self.in_hand
+        out = []
+        for _ in range(int(round(window / 0.1))):
+            self.run(0.1)
+            p, R = self.w.fk_tcp()
+            out.append(p + R @ c)
+        return np.r_[np.mean(out, axis=0), wrap(yaw + np.arctan2(R[1, 0], R[0, 0]))]
+
+    def descend(self, xy, z, fine=False):
         """SubTreeDescendTo, loaded: grip move watched for load-off, then the settle gate."""
-        traj = self.mv.grip(self.w.q, np.r_[xy, z], self.tool_yaw, gt_descend, self.sd)
+        sd = self.sd_fine if fine else self.sd
+        traj = self.mv.grip(self.w.q, np.r_[xy, z], self.tool_yaw, gt_descend, sd)
         if traj is None:
             raise PlaceFailed("descend IK")
         self.cmds.append((self.w.t, np.asarray(xy, float).copy()))
@@ -175,7 +222,9 @@ class Sequence:
         return state
 
     def lift(self, loaded, off_after=False):
-        traj = self.mv.grip(self.w.q, None, self.tool_yaw, gt_lift, self.sd * LIFT_SD)
+        self.tol = 0.20
+        slow = LIFT_SD if loaded or not self.crane else 1.0
+        traj = self.mv.grip(self.w.q, None, self.tool_yaw, gt_lift, self.sd * slow)
         if traj is None:
             raise PlaceFailed("lift IK")
         self.execute(traj)
@@ -225,6 +274,8 @@ class Sequence:
         }
         if mode:
             ev["pickup_shift"] = self.shift
+        if self.crane:
+            ev["goal_misses"], ev["retry"] = 0, ""
         try:
             self._place()
         except PlaceFailed as why:
@@ -233,23 +284,60 @@ class Sequence:
         return ev
 
     def _place(self):
-        w, ev, T, A = self.w, self.ev, self.T, self.A
+        w, ev = self.w, self.ev
         self.phase("pickup")
         if getattr(self.o, "idle_off", False):
             w.controller(False)
         g = self.pickup_offset()
+        try:
+            clear = self.approach(g)
+        except PlaceFailed as why:
+            if not self.crane:
+                raise
+            ev["retry"] = str(why)  # SubTreePlaceBlock: once more from the transfer
+            try:
+                clear = self.approach(g)
+            except RuntimeError as why:  # PlanningError
+                raise PlaceFailed(f"retry: {why}") from why
+        if not clear:
+            return self.early_contact()
+        self.phase("entry")
+        if self.entry() is not None:
+            return self.early_contact()
+        self.phase("stroke")
+        state = self.stroke()
+        if state == "early":
+            ev["early"] += 1
+            if self.crane:  # ForceFailure: Deactivate controller
+                self.w.controller(False)
+            self.lift(loaded=True)
+            self.phase("entry")
+            if self.entry() is not None:
+                raise PlaceFailed("re-entry met something")
+            self.phase("stroke")
+            state = self.stroke()
+        if state != "landed":
+            raise PlaceFailed(f"stroke {state}")
+        self.release(self.hold)
+
+    def approach(self, g):
+        """SubTreeMoveAbove + SubTreePlaceApproach; False on early contact."""
+        w, ev, T, A = self.w, self.ev, self.T, self.A
         self.phase("transfer")
+        self.tol = 0.05
         a2b = np.r_[A, A2B_TCP_Z - GRIP_Z]
-        self.execute(self.mv.a2b(w.q, w.plant.dq[[4, 5]], a2b, self.tool_yaw))
+        com = (self.told,) if self.crane else ()
+        self.execute(self.mv.a2b(w.q, w.plant.dq[[4, 5]], a2b, self.tool_yaw, *com))
         self.settle(0.05, 2.7)
         self.phase("approach")
-        self.move_in_jaws(A)
+        if not ev.get("retry"):
+            self.move_in_jaws(A)
         off = np.zeros(2)
         z_wp = T[2] + 0.75
         if self.o.absolute_placement:
             off = -(radial(A).T @ g)  # FK + pickup offset, no in-air loop
         if self.descend(A + off, z_wp) is not None:
-            return self.early_contact()
+            return False
         within = self.o.absolute_placement
         if within:  # observe only, for the budget terms
             m0 = w.t
@@ -266,33 +354,18 @@ class Sequence:
                 within = True
                 break
             off = off + miss / k
-            if self.descend(A + off, z_wp) is not None:
-                return self.early_contact()
+            if self.descend(A + off, z_wp, fine=True) is not None:
+                return False
         if not within:
             m0 = w.t
             meas = self.measure(self.block, 2.7)
             ev["passes"].append((m0, w.t, meas, A - meas[:2]))
             if np.hypot(*(A - meas[:2])) >= self.within:
                 raise PlaceFailed("in-air final miss")
+        self.off = off
         ev["within"] = ev["passes"][-1]
         ev["wp_cmd"] = self.cmds[-1][1]
-        self.off = off
-        self.phase("entry")
-        if self.entry() is not None:
-            return self.early_contact()
-        self.phase("stroke")
-        state = self.stroke()
-        if state == "early":
-            ev["early"] += 1
-            self.lift(loaded=True)
-            self.phase("entry")
-            if self.entry() is not None:
-                raise PlaceFailed("re-entry met something")
-            self.phase("stroke")
-            state = self.stroke()
-        if state != "landed":
-            raise PlaceFailed(f"stroke {state}")
-        self.release(self.hold)
+        return True
 
     def pickup_offset(self):
         """Grasp offset at pickup, lidar - FK TCP, in the radial/tangential frame.
@@ -308,6 +381,10 @@ class Sequence:
         if misread.any():
             g = g - misread * self.shift
         self.ev["g_pick"] = g
+        if self.crane:  # s_log_8: the block in K8 as read here
+            p, R = self.w.fk_tcp()
+            self.told = R.T @ np.r_[radial(p[:2]).T @ g, meas[2] - p[2]] + self.w.tcp_in_k8
+            self.told[:2] = np.clip(self.told[:2], -COM_CLAMP, COM_CLAMP)
         return g
 
     def move_in_jaws(self, A):
@@ -320,21 +397,23 @@ class Sequence:
         """SubTreePlaceEntry; returns a load-off state if a descent met something."""
         T, A, off, ev = self.T, self.A, self.off, self.ev
         ev["n_entries"] += 1
+        self.tol = 0.02
         ev["steps"] = []
         z = T[2] + 0.35
         if (s := self.descend(A + off, z)) is not None:
             return s
         t0 = self.w.t
-        if (s := self.descend(T[:2] + off, z)) is not None:
+        if (s := self.descend(T[:2] + off, z, fine=True)) is not None:
             return s
         ev["steps"].append({"t0": t0, "t": self.w.t, "cmd": T[:2] + off, "meas": None})
         self.dz = T[:2] + off
         if np.hypot(*(A - T[:2])) < 0.01:  # course start or bridge: no face to hold
             return None
         off_b = np.zeros(2)
+        read = self.from_joints if self.crane else lambda s: self.measure(self.block, s)
         for _ in range(2):
             m0 = self.w.t
-            meas = self.measure(self.block, 2.7)
+            meas = read(2.7)
             ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
             short = (T[:2] - meas[:2]) @ (T[:2] - A)
             refly = short > 0 and short**2 > REFLY**2 * np.sum((T[:2] - A) ** 2)
@@ -343,13 +422,13 @@ class Sequence:
             off_b = np.clip(off_b + 0.7 * (T[:2] - meas[:2]), -0.03, 0.03)
             t0 = self.w.t
             ev["n_refly"] += 1
-            if (s := self.descend(T[:2] + off + off_b, z)) is not None:
+            if (s := self.descend(T[:2] + off + off_b, z, fine=True)) is not None:
                 return s
             ev["steps"].append(
                 {"t0": t0, "t": self.w.t, "cmd": T[:2] + off + off_b, "meas": None}
             )
         m0 = self.w.t
-        meas = self.measure(self.block, 0.5)
+        meas = read(0.5)
         ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
         self.dz = meas[:2] + off
         return None
@@ -386,7 +465,7 @@ class Sequence:
         if np.hypot(*(self.T[:2] - meas[:2])) < 0.05 and abs(self.T[2] - meas[2]) < 0.3:
             self.ev["t_lo"] = self.w.t
             return self.release(landed=False)
-        if seq:
+        if seq and not self.crane:  # there execute() waits, then switches
             self.w.controller(True)  # SubTreeLift: Activate controller
         self.lift(loaded=True, off_after=seq is not None)
         raise PlaceFailed("early contact off target")
@@ -460,7 +539,9 @@ def budget(ev, log, T, yaw_t, A, u):
     v = np.array([-u[1], u[0]])
     out = {
         k: ev[k]
-        for k in ("n_pass", "n_refly", "n_entries", "n_rel", "n_abs", "early", "settle_timeouts")
+        for k in ("n_pass", "n_refly", "n_entries", "n_rel", "n_abs", "early", "settle_timeouts",
+                  "goal_misses", "retry")
+        if k in ev
     }
     out["early_contacts"] = out.pop("early")
     for k in ("g_pick", "g_lift", "pickup_shift"):
