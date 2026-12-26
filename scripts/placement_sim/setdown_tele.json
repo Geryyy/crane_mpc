@@ -1,0 +1,115 @@
+{
+ "what": "Set-down telescope (PREREG 2026-12-26, entry 'no Saint Venant-Kirchhoff fallback', item 1): what moves the crane's telescope between first contact and load-off while the simulated one holds, why the cylinder travels more than its command, and whether that explains the simulation's remaining extra base moment. Step 1 (diagnosis) is fixed here before any field-against-simulation number of this protocol is computed. Step 2 (at most one fix, off by default) and step 3 (V1 like for like) get their own entries before their runs; step 3's field band is committed before the simulation is scored.",
+ "known_before_this_commit": [
+  "Lead check from the raw bags (11 strokes, contact_load windows): telescope encoder +8.9 mm, controller reference +10.7 mm, integrated controller output +2.1 mm, telescope effort +6.6 kN; simulated telescope (cell F) -0.6 mm.",
+  "contact_load cell F (arm k, d x29.1): base moment per unit unload 1.075 [1.067, 1.083] x W reach against the crane's 1.038 [1.014, 1.063]; H_r / V -0.159 against -0.066; pendulum tip change -7.9 against -11.4 mrad; pivot radial travel +3.8 against +11.1 mm. The crane's telescope force change is 25 % short of what boom and arm predict.",
+  "placement_sim/moves.py solves free grip targets with the seed's telescope ('pinned, as the grip server does'), so every simulated grip descent holds q4. The deployed grip_trajectory._descend pins q4 on a straight line from the measured q4 to the telescope of the free target solve, and the deployed grip server's free solve (AnalyticIKSolver) takes q4 off a 120-point grid by a midrange + 0.1 x seed cost (concrete_block_motion_planning dacd50d, 13 Nov, main on 18 Nov; byte-identical in the sim trees).",
+  "One 18 Nov stroke looked at (15-31-09-run1 c0_b1): the telescope reference ramps +51.7 mm over the stroke on a minimum-jerk course, the encoder runs 3-5 mm ahead of it, the controller output stays near 0.",
+  "Deployed q4 gains (crane_controller_hydraulic_a2b_jtc_pid_pzs100.ros2_control.yaml): ff 1.0, p 1.0, i 0, d 0.3302. Deployed Psi 18 Nov (34929c9): telescope extend step at u = 0+, retract none (wiki hydraulics 6.4). The sim's --act-map telescope gain is 3.0 at the smallest positive bin, 0.45 negative; breakaway + 0, - 9.7 mm.",
+  "Nothing else of the quantities below has been computed on either side."
+ ],
+ "data": {
+  "field": "18 Nov host bags, contact_load's 11 strokes (9 placements, 4 recordings; scratch contact_load/field_rows.csv windows). /trajectory_controllers/controller_state (reference, feedback, error, output), /setpoints_compensated, /cranedata (sa pressures, valve currents, encoder), /joint_states (by name), /rosout (grip_traj_server). Caches in scratch only (setdown_tele/extract.py).",
+  "sim": "contact_load cell F (cds-ebc ~/cbs_attr_replay/cl/runs/F, 60 walls, 82870e2) through contact_load/sim_rows.py rows; step 2's cell on its own run.",
+  "seen": "16 Nov not used in steps 1-2; any look later is logged first in PREREG. ~/Documents/records_mpc and ~/Documents/control_recordings are not opened."
+ },
+ "step1": {
+  "Q1_reference": {
+   "question": "What sets the crane's telescope reference during the set-down?",
+   "hypothesis": "The deployed descent: q4_ref(t) = q4_0 + D x minjerk((t - t0) / T), T = min(max(distance / 0.05, 1), 5) x slow_down from the stroke's logged grip request, D = q4 of the deployed grip server's free IK at the request's measured joints and logged target less the measured q4.",
+   "measures": "per stroke: least-squares fit of the controller reference q4 from the request to load-off (t0 on a 0.01 s grid, q4_0 and D linear); fit RMS; D against the deployed _ik_solve run unchanged (deployed_ik.py; joints from /joint_states at the request, rotator wrapped as the server does; target and phi as logged, the 27 corners of the +-5 mm rounding box and phi +-0.05 deg give its range).",
+   "decision": "explained if the fit RMS is at most 0.5 mm in at least 9 of 11 strokes and D lies inside the IK range +-0.5 mm in at least 9 of 11; otherwise not explained (then the reference's source is searched in the behaviour tree and controller logs, reported)."
+  },
+  "Q2_travel": {
+   "question": "Why does the telescope encoder travel more than the integrated controller output over first contact .. load-off?",
+   "measures": "window first contact .. load-off (contact_load's): encoder (controller feedback; also /cranedata sa), reference, integrated output u and its parts (feed-forward = reference rate, P = 1.0 x error, D = 0.3302 x error change; reconstruction RMS reported), integrated valve-curve delivery of the recorded Psi output (the sim's sa H table, actuation.CHAIN), share of Psi samples > 0 and < 0, valve current, telescope effort change and the passive give it implies at the C3 spring (- change / 3.5e6 N/m), and the sim's --act-* telescope layer (map, dead time, breakaway, cell F's flags) driven open loop by the recorded u from 2 s before first contact. Means over strokes, 95 % bootstrap over placements.",
+   "candidates": {
+    "passive": "passive give under the axial unload: encoder - valve-curve delivery has the sign and, within a factor 2, the size of the C3 give",
+    "pi": "the PI part: reported as the controller's reaction (u = feed-forward + P + D); it explains the excess only if the plant delivers what u asks (valve-curve delivery within 3 mm of integrated u)",
+    "command_path": "below u (Psi's extend step and the valve curve deliver more than small positive u): valve-curve delivery within 3 mm of the encoder travel with its interval overlapping the encoder's, and integrated u not"
+   },
+   "decision": "each candidate supported / not supported by its rule; more than one may hold; none: not explained."
+  },
+  "sim_same_definitions": "cell F on the same window and definitions (report only): telescope reference change (probe qref3), travel (q3 plant), integrated JTC output (u3), integrated C3 input (c3in3, after the --act-* layer), telescope C3 force change (tau3); contact_load step 1 measures (kappa, rho_base, rho_slew, H_r / V, tip change, pivot radial travel) as in amend1.py."
+ },
+ "fix_rule": "At most one fix, off by default, registered as amendment 1 with its predictions before its run. Preferred: reproduce what the deployed system does (if Q1 is explained, the deployed grip server's telescope choice in the simulated grip moves) or a measured give (if Q2 says passive); no fitted term. If neither is justified, no fix.",
+ "step3_V1": "Like for like (PREREG, 'no Saint Venant-Kirchhoff fallback'): per set-down, OLS slope with intercept of the spring angle (field: elastic_joints field_steps.py's base and boom signals, IMU gains fitted as there; simulation: base and boom spring angles) on the boom's effort share over first contact .. load-off, one script and one window for both sides (setdown_tele/v1_like.py). Stiffness = sum x^2 / sum x slope through origin over set-downs, x = W reach (base), W (reach + 0.18) (boom), reach at the first-contact row from geom.py's TCP. 95 % bootstrap 4000, field over placements, simulation over walls. The field band is that script's field interval, committed (setdown_tele README + PREREG) before any simulated cell is scored by it. Scored cells: F and the fix cell. Pass: the cell's estimate inside the field band; reported for base and boom; the telescope ratio stays as registered (not re-scored).",
+ "amendment_1": {
+  "when": "2026-12-26, after step 1 (setdown_tele/out/field_tele.txt, compare_F.txt, split_F_E2.txt), before any run with the option",
+  "step1_result": {
+   "Q1": "explained: the telescope reference follows the deployed descent law (fit RMS median 0.04 mm, max 0.11, 11 of 11 <= 0.5 mm) and the full-stroke change D (+17 .. +57 mm, mean +35.5) equals the deployed grip server's IK at the request in 11 of 11 (inside the rounding range +-0.5 mm; largest difference 1.2 mm inside a wider range). The set-down window takes +10.7 mm of it.",
+   "Q2": "command path supported (valve-curve delivery of the recorded Psi output +7.3 [5.2, 9.1] mm against encoder +8.9 [6.9, 11.2]; the sim's --act-* layer on the recorded u +9.6 [7.0, 12.1]); passive not supported (the C3 give is -1.9 mm, opposite sign); PI: integrated u +2.1 = feed-forward +9.7, P -7.9, D +0.6 - the plant over-delivers small positive u, the encoder runs 2.6 mm ahead of the reference at first contact and P takes it back.",
+   "sim_F": "reference 0, travel -0.6 mm, integrated u +1.8, C3 input +2.5, force change +10.5 kN (field +6.6). Base excess F - field +0.037 [+0.010, +0.063] = vertical part +0.012 [-0.003, +0.024] + radial part +0.025 [+0.011, +0.039] (split.py, report only)."
+  },
+  "fix": "--grip-ik deployed (run_wall; off: --grip-ik seed, the current code path, untouched). Every free grip IK solve in moves.Moves.ik (descent targets, lift targets, the free retry of a pinned waypoint) takes q4 from the deployed grip server's own _ik_solve (deployed_ik.py on the tree's concrete_block_motion_planning, dacd50d) at the same seed (rotator wrapped as the server does); the numeric IK then solves the other joints with that q4 held. grip_trajectory._descend, unchanged, pins q4 on its line from the measured q4 to that value. This reproduces the deployed system; nothing is fitted. If the deployed solve fails, the free solve fails (as on the crane).",
+  "cell": "T: cell F's flags (cds-ebc ~/cbs_attr_replay/cl/runs/F/flags.txt) + --grip-ik deployed, 3 plans x seeds 20-39 (60 walls), cds-ebc, 8 workers, probe_ej.py, tree = this branch at the option's commit. N2 (rerun-null, option off): F's flags on the same tree, 5 walls (d45 s20-21, rot90 s20-21, store s20), against F (82870e2) array by array (trace, probe, springs) and wall csv; the tick-window merge changes only the csv's load-off budget columns.",
+  "measures": "compare.py (setdown_tele step 1 telescope rows + contact_load amend1.rows measures, unchanged), first contact .. load-off; T - field independent draws; T - F paired per placement ok in both, bootstrap over walls; split.py (report only). Report only: full-stroke telescope reference change, final error true block - target horizontal (T - F paired), outcomes per plan (first block ok, walls complete; paired by seed, exact McNemar), release ringing and S1 are not re-scored here.",
+  "predictions": {
+   "P1_reference": "window reference change in [+5, +14] mm (field +10.7 [8.5, 13.3]); full-stroke change positive in most strokes",
+   "P2_travel": "telescope travel in [+4, +12] mm (field +8.9 [6.9, 11.2]); integrated JTC output below half the travel",
+   "P3_pivot": "pivot radial travel up on the same walls (T - F paired > +3 mm), inside the field's [+6.4, +16.0]",
+   "P4_tip": "pendulum tip change more negative (paired < -2 mrad), inside the field's [-14.2, -8.7]",
+   "P5_base": "the base moment per share is not reduced: paired T - F in [-0.005, +0.020] (E2 -> F: 21 mm less pivot travel gave -0.021; more outward pivot travel should add, not remove)",
+   "P6_radial": "radial / vertical pivot force not less negative: paired T - F <= +0.010"
+  },
+  "acceptance_Q3": "Does the telescope travel explain the remaining base excess? explained if T - field (rho_base) contains 0 and paired T - F excludes 0 below; partial if paired excludes 0 below but T - field excludes 0; not explained if paired contains 0 or lies above 0. The option is the deployed harness either way; its adoption is the lead's decision and is reported with its side effects."
+ },
+ "step3_band": {
+  "when": "2026-12-26, computed by setdown_tele/v1_like.py field (out/v1_like_field.txt) before any simulated cell is scored by it; cells T and N2 running, not read",
+  "field": "18 Nov, 11 set-downs, 9 placements; IMU gains id13 1.0302 (field_steps.gain_fit); rows 25-80 per set-down; effort share 0.106 at first contact, 0.854 at load-off",
+  "base_N_m_per_rad": [
+   12620000.0,
+   [
+    12020000.0,
+    13440000.0
+   ]
+  ],
+  "boom_N_m_per_rad": [
+   10750000.0,
+   [
+    9968000.0,
+    12200000.0
+   ]
+  ],
+  "cells": "F (contact_load, rows on disk) and T; pass if the cell's estimate lies inside the band; the springs' stiffness unchanged (base 1.27e7, boom 1.121e7)"
+ },
+ "amendment_2": {
+  "when": "2026-12-26, after cells T and N2 finished and before any of their results was computed (only a sanity check that T's stroke reference moves: +25..+30 mm on one wall), before the run of TE",
+  "why": "lead update: the arm fix (x29.1) fails registered test 2 on 18 Nov (tick_window/check_v2t.py: E2 3 terms outside PASS, F 5 outside FAIL), so the candidate base is E2's flags (springs on, no arm fix). T (F's flags) and N2 stay as registered and are reported only.",
+  "cell": "TE: E2's flags (cds-ebc ~/cbs_attr_replay/ej/runs/E2/flags.txt = F's flags less --k-scale / --d-scale) + --grip-ik deployed, 3 plans x seeds 20-39, tree 1e58f29, 7 workers. NE (rerun-null, option off): E2's flags on tree 1e58f29, 5 walls (d45 s20-21, rot90 s20-21, store s20), against E2 (14bbeff) arrays and csv.",
+  "base": "E2 (cds-ebc ~/cbs_attr_replay/ej/runs/E2): base excess and paired comparisons against E2; F reported beside.",
+  "predictions_TE": {
+   "P1_reference": "window reference change in [+5, +14] mm",
+   "P2_travel": "telescope travel in [+4, +12] mm; integrated JTC output below half the travel",
+   "P3_pivot": "pivot radial travel up (paired TE - E2 > +3 mm); E2 is already above the field (+25 against +11), so TE lies further above it",
+   "P4_tip": "pendulum tip change more negative (paired < -2 mrad), away from the field (E2 -21 against -11.4)",
+   "P5_base": "base moment per share not reduced: paired TE - E2 in [-0.005, +0.020]",
+   "P6_radial": "radial / vertical pivot force not less negative: paired TE - E2 <= +0.010"
+  },
+  "acceptance_Q3": "as amendment 1 with E2 as the base: explained if TE - field contains 0 and paired TE - E2 excludes 0 below; partial if paired excludes 0 below but TE - field excludes 0; not explained if paired contains 0 or lies above 0.",
+  "V1": "step3_band scores E2 and TE as well as F and T (all report the same band; E2 and TE are the candidate-relevant cells)."
+ },
+ "amendment_3": {
+  "when": "2026-12-26, TE running (started on 60 walls), none of its results read",
+  "why": "lead update on run size: fix cells on 15 walls (seeds 20-24, all three plans), paired against E2's walls of the same seeds; 60 only if a registered verdict is borderline on 15.",
+  "TE": "scored on seeds 20-24 (15 walls; run_cell's first 15 jobs), paired against E2's same walls; the run is stopped once those 15 are written. Field differences (TE - field) as registered, on the 15 walls.",
+  "borderline": "extend TE to 60 walls (seeds 25-39 added, nothing rerun) if a deciding interval end lies within a quarter of its half-width of its threshold (Q3 base: 0 for paired and TE - field; P-ranges: their edges) or a V1 estimate lies within 1 % of a band edge.",
+  "NE": "kept (5 walls, option off; E2 ran on 14bbeff, this tree is 1e58f29)."
+ },
+ "amendment_4": {
+  "when": "2026-12-26, after TE's 15 walls were scored (compare_E2s_TE, v1_like), before any further TE wall is run",
+  "borderline": "amendment 3's rule fires on P5 only: paired TE - E2 base moment per share +0.001 [-0.006, +0.008]; the lower end lies 0.001 below the edge -0.005, within a quarter of the half-width (0.0018). Q3 (paired [-0.006, +0.008] around 0; TE - field [+0.026, +0.079]), V1 (TE base 1.59 % below the band edge) and P1-P4, P6 are not borderline.",
+  "run": "TE extended to 60 walls (seeds 20-39), same flags, tree and run_cell (skips walls already written). Seeds 25 (3 walls) and rot90 s26 finished before the stop and are kept as written; d45 s26 and store s26 were killed mid-run, no csv, and run now. Paired against E2 on the walls ok in both (E2 has 58 csvs with set-downs).",
+  "verdicts": "all registered verdicts (P1-P6, Q3, V1 on TE) are taken from the 60 walls; the 15-wall numbers are reported beside."
+ },
+ "amendment_5": {
+  "when": "2026-12-26, TE extension running",
+  "seen": "user decision via lead: 18 Nov only; no 16 Nov look in this task (the protocol named no 16 Nov step; 'any look later' is withdrawn). 16 Nov is reported as not looked at."
+ },
+ "amendment_6": {
+  "when": "2026-12-26, after all TE results and the referee, post hoc corrections (no verdict changes)",
+  "erratum_amendment_4": "P6 also met the borderline rule on 15 walls (paired radial / vertical [-0.021, +0.013]; upper end 0.003 from +0.010, a quarter half-width 0.0043); the extension follows either way.",
+  "field_load_off": "the first controller sample after load-off is the hold (reference := feedback, rate 0) in 10 of 11 strokes; interpolating across it added travel to the field reference. setdown_tele/field_tele.py and pivot_split.py now take controller signals from the last sample up to load-off, extrapolated by its logged rate; integrals sample and hold. Field window reference +10.65 -> +9.72 mm, error at load-off -0.87 -> -1.81, D part = 0.3302 x integrated error rate (+0.25; the decomposition closes). Q1, Q2 decisions unchanged (they did not use the reference at load-off). The cells' trace samples load-off before the hold (checked on 4 TE set-downs).",
+  "stroke_reference": "compare.py's field 'stroke' row is now the fitted line at load-off (D x s_lo), the cells' definition (stroke start -> load-off), was the full amplitude D."
+ }
+}

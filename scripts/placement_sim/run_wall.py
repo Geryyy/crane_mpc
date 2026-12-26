@@ -227,6 +227,12 @@ def arguments(argv):
         help="<out>.npz: per slot the log (world.LOG, float32) from the end of entry b on, "
         "and t_stroke, t_lo, t_release, target, along",
     )
+    parser.add_argument(
+        "--grip-ik",
+        choices=("seed", "deployed"),
+        default="seed",
+        help="free grip solves: telescope at the seed's, or picked by the deployed grip server's IK",
+    )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
