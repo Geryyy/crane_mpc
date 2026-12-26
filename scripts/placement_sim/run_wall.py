@@ -173,6 +173,14 @@ def arguments(argv):
         help="s from --release-seq free: block free at A, its hold on the crane fading to 0 at B",
     )
     parser.add_argument(
+        "--hold-k-scale",
+        type=float,
+        nargs=5,
+        default=None,
+        metavar="S",
+        help="C3 k x S per planned axis from --release-seq off to lift (the crane holds station)",
+    )
+    parser.add_argument(
         "--in-air-exit",
         type=float,
         default=WITHIN,
@@ -237,6 +245,9 @@ def arguments(argv):
         or not seq["act"] - seq["free"] < ramp[0] < ramp[1] < seq["end"] - seq["free"]
     ):
         raise SystemExit("--release-ramp: needs --release-seq, act - free < A < B < end - free")
+    stiff = options.hold_k_scale
+    if stiff is not None and (seq is None or not np.all(np.isfinite(stiff)) or min(stiff) <= 0.0):
+        raise SystemExit("--hold-k-scale: needs --release-seq, five finite scales > 0")
     options.seed = 0 if options.seed is None else options.seed
     options.segments = options.segments or Path.home() / f"cbs_replay_{options.day}"
     return options, modules

@@ -48,3 +48,21 @@ def test_elastic_joints_off_adds_nothing_and_unloaded_hanging_on_is_the_rigid_cr
             np.testing.assert_allclose(w.springs.angles, 0.0, atol=1e-12)
         tcp[on] = w.data.xpos[w.tcp].copy()
     np.testing.assert_allclose(tcp[True], tcp[False], atol=1e-9)
+
+
+def test_hold_k_scales_the_plants_c3_and_restores_the_fit_exactly():
+    run_wall = pytest.importorskip("run_wall")
+    opts, (perc, elmod) = run_wall.arguments(["wall_2_1_store", "--elastic", "elastic"])
+    w = world.World(opts, ["block_0"], [False], perc, elmod, None)
+    w._seed(run_wall.transfer_start(opts, "c0_b0"))
+    c3 = w.chain.actuator
+    while not isinstance(c3, world.C3Actuator):
+        c3 = vars(c3).get("inner") or vars(c3).get("layer")
+    k = c3._k.copy()
+    scale = np.array([5.9, 1.64, 1.0, 1.0, 1.0])
+    w.hold_k(scale)
+    tau, dq = c3.tau.copy(), np.full(5, 1e-3)
+    w.chain.actuator.step(np.zeros(5), dq)  # through every wrapper the plant drives
+    np.testing.assert_allclose(c3.tau - tau, -k * scale * dq * c3.timestep, rtol=1e-9, atol=1e-12)
+    w.hold_k(None)
+    assert c3._k.tobytes() == k.tobytes()
