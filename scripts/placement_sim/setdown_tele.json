@@ -88,5 +88,12 @@
   },
   "acceptance_Q3": "as amendment 1 with E2 as the base: explained if TE - field contains 0 and paired TE - E2 excludes 0 below; partial if paired excludes 0 below but TE - field excludes 0; not explained if paired contains 0 or lies above 0.",
   "V1": "step3_band scores E2 and TE as well as F and T (all report the same band; E2 and TE are the candidate-relevant cells)."
+ },
+ "amendment_3": {
+  "when": "2026-12-26, TE running (started on 60 walls), none of its results read",
+  "why": "lead update on run size: fix cells on 15 walls (seeds 20-24, all three plans), paired against E2's walls of the same seeds; 60 only if a registered verdict is borderline on 15.",
+  "TE": "scored on seeds 20-24 (15 walls; run_cell's first 15 jobs), paired against E2's same walls; the run is stopped once those 15 are written. Field differences (TE - field) as registered, on the 15 walls.",
+  "borderline": "extend TE to 60 walls (seeds 25-39 added, nothing rerun) if a deciding interval end lies within a quarter of its half-width of its threshold (Q3 base: 0 for paired and TE - field; P-ranges: their edges) or a V1 estimate lies within 1 % of a band edge.",
+  "NE": "kept (5 walls, option off; E2 ran on 14bbeff, this tree is 1e58f29)."
  }
 }
