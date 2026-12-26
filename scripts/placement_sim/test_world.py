@@ -66,3 +66,19 @@ def test_hold_k_scales_the_plants_c3_and_restores_the_fit_exactly():
     np.testing.assert_allclose(c3.tau - tau, -k * scale * dq * c3.timestep, rtol=1e-9, atol=1e-12)
     w.hold_k(None)
     assert c3._k.tobytes() == k.tobytes()
+
+
+def test_sprung_replay_plant_seats_the_springs_as_the_world_does():
+    run_wall = pytest.importorskip("run_wall")
+    replay = pytest.importorskip("replay")
+    opts, (perc, elmod) = run_wall.arguments(
+        ["wall_2_1_store", "--elastic", "elastic", "--elastic-joints"]
+    )
+    w = world.World(opts, ["block_0"], [False], perc, elmod, None)
+    q = run_wall.transfer_start(opts, "c0_b0")
+    w.attach("block_0", q)  # _seed
+    plant, _, _ = replay.build(opts, world.MASS, sprung=True)  # springs before the payload
+    seated = replay.seat(plant, q)
+    assert np.abs(w.springs.angles).max() > 1e-3  # loaded: the springs give
+    np.testing.assert_allclose(plant.springs.angles, w.springs.angles, atol=1e-9)
+    np.testing.assert_allclose(seated[world.PASSIVE], w.plant.q[world.PASSIVE], atol=1e-9)

@@ -23,7 +23,7 @@ stiffness-proportional, one time constant, set: not identified on 18 Nov (slew s
 import copy
 
 import numpy as np
-from crane_model.mujoco_plant import PASSIVE_INDICES
+from crane_model.mujoco_plant import _SCENE_XML, PASSIVE_INDICES
 
 JOINTS = ("base_spring", "boom_spring", "tele_spring", "slew_spring")
 K_BASE = 1.27e7  # N m/rad, [1.23, 1.33]e7
@@ -62,6 +62,15 @@ def add(spec, mujoco):
     _ahead(spec, "moved_with_q2", mujoco, JOINTS[3], axis=[0, 1, 0], pos=list(SLEW_AXIS))
     _ahead(spec, "moved_with_q3", mujoco, JOINTS[1], axis=[0, 0, 1], pos=list(BOOM_PIVOT))
     spec.body("telescope_bended").add_joint(name=JOINTS[2], type=hinge, axis=[0, 1, 0])  # _fk's
+
+
+def scenery(mujoco, xml):
+    """mujoco_plant.with_scenery with the hinges, added on the crane's spec (radians) as world's."""
+    scene = mujoco.MjSpec.from_string(_SCENE_XML)
+    crane = mujoco.MjSpec.from_string(xml)
+    add(crane, mujoco)
+    scene.attach(crane, frame=scene.worldbody.add_frame(), prefix="")
+    return scene.compile()
 
 
 class Springs:
