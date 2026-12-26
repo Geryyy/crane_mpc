@@ -241,6 +241,12 @@ def arguments(argv):
         "frame (mean, wall_sd, grasp_sd); bias_sd (radial, tangential) replaces --in-hand-bias",
     )
     parser.add_argument(
+        "--idle-off",
+        action="store_true",
+        help="controller off between moves (settle waits, measurements), as the crane's tree; "
+        "waypoint descents: after its PI recovery hold",
+    )
+    parser.add_argument(
         "--grip-ik",
         choices=("seed", "deployed"),
         default="seed",
