@@ -36,3 +36,12 @@ d. no test-2 term that is inside in N is outside in O, except terms whose median
 e. final error does not rise by more than 5 mm; settle timeouts at most 2 more than N, complete walls at most 2 fewer.
 
 Otherwise not accepted; the option stays off. By prediction 3 rule d is the one most at risk: without the bias something else must make the scatter across the wall.
+
+## Result (43f19aa, cell O against N, field slots, bootstrap over seeds)
+
+Not accepted; `--in-hand-offset` stays off. Store top had no pair in seeds 20-24, so store seeds 25-39 were added (pairs per slot 4-18, top 7).
+- Met: store hang +5.3 [+2.8, +7.6] mrad; in-hand reading 17.5 mm; touchdown along 29.3 -> 22.1, -7.2 [-12.2, -1.9]; slew part -1.6 [-4.9, +1.6].
+- Missed: sd of the hang within a slot 7.6 (8-14); drift along 37.8 -> 60.2; two test-2 terms pushed out (touchdown across 13.8, in-air hang along);
+  final error +6.1 [-4.7, +17.2] mm (limit +5); 28 settle timeouts.
+- The drift and the timeouts come from the first store block: in 11 of 20 walls the tool keeps swinging (tip 0.2-0.4 rad peak to peak) and the arm swings with it. Without
+  those walls (post hoc, no verdict) the drift is 41.4 -> 39.5 and touchdown across is still too small.
