@@ -60,3 +60,12 @@ Everywhere above, N is replaced by A. Accept rule, value and statistics unchange
 5. final error +3 to +15 mm.
 6. first store block, height read below the waypoint (A 174 mm, crane 41 to 110; gate 200): 130 to 170 mm, because the true boom stands 0 to 12 mrad above its encoder; walls stopped at that gate: 2 to 7 of 20 (A 7).
 Most at risk: g (final error) and c (along).
+
+## Result (f796a68, cells A I P Q, 30 walls each)
+
+**Q not accepted; `--boom-play` stays off.** Pairs with A per slot 4-5 (d45, rot90), 8-10 (store).
+- Met: a (share above the middle 0.74, low end at contact 1.00); b (walk-off across -10.3 -> -25.5 mm, sd between slots 3.5 -> 11.2; crane -21.0, 21.6); touchdown across 23.9 -> 30.5, inside (field 25.6); f; g (final error +2.2 [-6.8, +10.6]; no settle timeouts; complete walls 20 -> 19).
+- Missed: c, touchdown along -0.5 [-4.3, +3.2]; d, drift along +6.6 [-2.6, +14.5] and across +9.6 [+1.2, +16.3] (+0.1 and +3.1 without the store top block); e, six terms pushed out: in-air b along, c_s across, c_h along and across, drift across, corr(d, f - d).
+- Predictions missed: store above the middle at the reading 0.5 / 0.67 / 1.0 instead of 0.5 or less (crane 0 of 3); drift across 11.5 above I; touchdown along 30.4 (18 to 30); in-air passes -0.2; height at the first store block 99 mm below the waypoint instead of 130 to 170 (A 169, crane 42 to 111).
+- The play alone (I -> Q): touchdown across 13.6 -> 30.4, along 21.3 -> 30.5, final error +9.2 [+4.1, +13.7].
+- Test 1: level entry closed 11.2 / 11.0 (outside, ej 11.3 / 10.9), lowering closed 10.5 / 4.3 (inside, 10.3 / 4.9), lowering open 17.6 / 19.4 (outside, 18.2 / 20.3). Boom joint in the open loop: 11.2 -> 1.9 mrad.
