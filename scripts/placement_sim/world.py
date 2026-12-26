@@ -22,6 +22,7 @@ import harness  # noqa: E402
 import passive  # noqa: E402
 import replay  # noqa: E402
 import springs  # noqa: E402
+from crane_model.actuator import C3Actuator  # noqa: E402
 from crane_model.conventions import canonical_joints  # noqa: E402
 from crane_model.mujoco_plant import TOOL_INDEX  # noqa: E402
 from crane_model.symbolic import PAYLOAD_MOUNT_LINK  # noqa: E402
@@ -601,6 +602,14 @@ class World:
         self.chain.loop.reset()
         if on:
             self.stop()
+
+    def hold_k(self, scale):
+        """--hold-k-scale: C3 k x scale per planned axis while the release holds; None: as fitted."""
+        c3 = self.chain.actuator
+        while not isinstance(c3, C3Actuator):
+            c3 = vars(c3).get("inner") or vars(c3).get("layer")
+        c3.k_fitted = getattr(c3, "k_fitted", c3._k)
+        c3._k = c3.k_fitted if scale is None else c3.k_fitted * np.asarray(scale, float)
 
 
 LOG = {

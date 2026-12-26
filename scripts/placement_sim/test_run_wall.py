@@ -33,3 +33,18 @@ def test_release_ramp_needs_release_seq_and_fits_between_act_and_end(flags):
     run_wall.arguments(["wall_2_1_d45", "--release-seq", "--release-ramp", "-0.21", "0.47"])
     with pytest.raises(SystemExit):
         run_wall.arguments(["wall_2_1_d45", *flags])
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--hold-k-scale", "5.9", "1", "1", "1", "1"],  # without --release-seq
+        ["--release-seq", "--hold-k-scale", "5.9", "0", "1", "1", "1"],
+        ["--release-seq", "--hold-k-scale", "5.9", "nan", "1", "1", "1"],
+    ],
+)
+def test_hold_k_scale_needs_release_seq_and_positive_scales(flags):
+    ok = ["--release-seq", "--hold-k-scale", "5.9", "1", "1", "1", "1"]
+    run_wall.arguments(["wall_2_1_d45", *ok])
+    with pytest.raises(SystemExit):
+        run_wall.arguments(["wall_2_1_d45", *flags])
