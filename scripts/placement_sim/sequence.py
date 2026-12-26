@@ -101,12 +101,13 @@ class Sequence:
 
     def recover(self):
         """Hold until boom, arm, telescope are back on the goal and still (--idle-off)."""
-        w, axes = self.w, PLANNED[1:4]
+        w = self.w
         since = [w.t]
 
         def calm():
-            miss = np.abs(w.plant.q[axes] - w.track.q[-1][1:4]) > RECOVER_TOL
-            if miss.any() or np.abs(w.plant.dq[axes]).max() > RECOVER_RATE:
+            q, dq = w.feedback()
+            miss = np.abs(q[1:4] - w.track.q[-1][1:4]) > RECOVER_TOL
+            if miss.any() or np.abs(dq[1:4]).max() > RECOVER_RATE:
                 since[0] = w.t
             return w.t - since[0] >= RECOVER_S
 

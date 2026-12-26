@@ -113,7 +113,7 @@ def test_idle_off_waits_with_the_controller_off():
     seq = clocked(np.zeros(4))
     del seq.execute
     w, seq.o.idle_off = seq.w, True
-    w.plant = SimpleNamespace(q=np.zeros(8), dq=np.zeros(8))
+    w.feedback = lambda: (np.zeros(5), np.zeros(5))
     w.stop = lambda: w.note("stop")
     w.go = lambda *_: (setattr(w, "track", SimpleNamespace(end=w.t + 1.0, q=np.zeros((1, 5)))), w.note("go"))
     traj = [0.0, 1.0], np.zeros((2, 8)), np.zeros((2, 8))
