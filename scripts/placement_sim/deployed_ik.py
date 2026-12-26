@@ -21,6 +21,12 @@ class _Log:
         return lambda *a, **k: None
 
 
+def _attr(attr):
+    if attr.startswith("__"):
+        raise AttributeError(attr)
+    return type(attr, (), {"__init__": lambda self, *a, **k: None})
+
+
 def _stub(name):
     try:
         importlib.import_module(name)
@@ -31,8 +37,8 @@ def _stub(name):
         part = ".".join(name.split(".")[:k])
         if part not in sys.modules:
             sys.modules[part] = types.ModuleType(part)
-    mod = sys.modules[name]
-    mod.__getattr__ = lambda attr: type(attr, (), {"__init__": lambda self, *a, **k: None})
+            sys.modules[part].__path__ = []
+            sys.modules[part].__getattr__ = _attr
 
 
 def solver(package_dir, iterations=3):
