@@ -101,5 +101,9 @@
   "borderline": "amendment 3's rule fires on P5 only: paired TE - E2 base moment per share +0.001 [-0.006, +0.008]; the lower end lies 0.001 below the edge -0.005, within a quarter of the half-width (0.0018). Q3 (paired [-0.006, +0.008] around 0; TE - field [+0.026, +0.079]), V1 (TE base 1.59 % below the band edge) and P1-P4, P6 are not borderline.",
   "run": "TE extended to 60 walls (seeds 20-39), same flags, tree and run_cell (skips walls already written). Seeds 25 (3 walls) and rot90 s26 finished before the stop and are kept as written; d45 s26 and store s26 were killed mid-run, no csv, and run now. Paired against E2 on the walls ok in both (E2 has 58 csvs with set-downs).",
   "verdicts": "all registered verdicts (P1-P6, Q3, V1 on TE) are taken from the 60 walls; the 15-wall numbers are reported beside."
+ },
+ "amendment_5": {
+  "when": "2026-12-26, TE extension running",
+  "seen": "user decision via lead: 18 Nov only; no 16 Nov look in this task (the protocol named no 16 Nov step; 'any look later' is withdrawn). 16 Nov is reported as not looked at."
  }
 }
