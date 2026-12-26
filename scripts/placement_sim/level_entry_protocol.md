@@ -90,3 +90,9 @@ Three faults in the fit, found afterwards (the second and third by the ChatGPT r
 trials; its transfer term is normalised by ej over its training placements; the start uses the fitted compliance.
 Parameters, bounds, budget, seeds and the three acceptance rules (scored with ej's transfer over all 8) are unchanged.
 This is a second look at the same 8 placements: an acceptance would be reported as such. No third fit.
+
+## Result of the second fit (2026-12-26)
+
+J out of recording 6.53 (limit 6.70), lower in 2 of 4 recordings; largest rise +2.1 mm (lowering, across); parameter range
+up to 0.98 of the bounds (dead time). All three rules missed: **no fit is justified**. No wall check (nothing accepted).
+Report only, controls of the hold: friction only from the last closing before the phase end gives level entry 8.1 / 7.3 mm.
