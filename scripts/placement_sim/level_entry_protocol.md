@@ -73,3 +73,20 @@ Otherwise: no fit is justified. The hold option then stands or falls by its own 
 Run once if the fit or the hold option is accepted: 15 walls (three plans, seeds 20-24), cds-ebc
 `cand2/flags_18.txt` + the accepted parameters, paired with the same walls of cell `cand2/runs/V2`. Reported: slew-stop
 part, final error, along / across RMS, paired 95 % bootstrap over walls. No choice is made on it.
+
+## Results of the first run, and amendment 1 (2026-12-26, before the second fit)
+
+Hold rule: level entry 11.3 / 10.9 -> 8.6 / 7.4 mm, range after the closing 0.84 mrad, lowering 10.3 / 4.9 -> 12.5 / 7.8:
+**not accepted** (lowering above + 1.0 mm). Fit: J out of recording 5.14 (limit 6.68), 3 of 4 recordings, largest rise
+-0.2 mm, parameter range 0.71 of the bounds: **not accepted** (rule 3). Both verdicts stand.
+
+Three faults in the fit, found afterwards (the second and third by the ChatGPT referee):
+1. The fold result was taken from the whole pool, so trials proposed by studies that had seen the left-out recording
+   competed. With own trials only, J out of recording is 7.46 against 7.42 for the unfitted hold.
+2. The transfer term was normalised by ej's transfer error over all 8 placements, the left-out ones included.
+3. The start of the slew's lost motion from the recorded pressure kept the unfitted oil compliance.
+
+**Amendment: the fit is repeated once** with these corrected: a fold uses only the 64 start points and its own study's 60
+trials; its transfer term is normalised by ej over its training placements; the start uses the fitted compliance.
+Parameters, bounds, budget, seeds and the three acceptance rules (scored with ej's transfer over all 8) are unchanged.
+This is a second look at the same 8 placements: an acceptance would be reported as such. No third fit.
