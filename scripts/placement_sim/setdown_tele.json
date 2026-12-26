@@ -105,5 +105,11 @@
  "amendment_5": {
   "when": "2026-12-26, TE extension running",
   "seen": "user decision via lead: 18 Nov only; no 16 Nov look in this task (the protocol named no 16 Nov step; 'any look later' is withdrawn). 16 Nov is reported as not looked at."
+ },
+ "amendment_6": {
+  "when": "2026-12-26, after all TE results and the referee, post hoc corrections (no verdict changes)",
+  "erratum_amendment_4": "P6 also met the borderline rule on 15 walls (paired radial / vertical [-0.021, +0.013]; upper end 0.003 from +0.010, a quarter half-width 0.0043); the extension follows either way.",
+  "field_load_off": "the first controller sample after load-off is the hold (reference := feedback, rate 0) in 10 of 11 strokes; interpolating across it added travel to the field reference. setdown_tele/field_tele.py and pivot_split.py now take controller signals from the last sample up to load-off, extrapolated by its logged rate; integrals sample and hold. Field window reference +10.65 -> +9.72 mm, error at load-off -0.87 -> -1.81, D part = 0.3302 x integrated error rate (+0.25; the decomposition closes). Q1, Q2 decisions unchanged (they did not use the reference at load-off). The cells' trace samples load-off before the hold (checked on 4 TE set-downs).",
+  "stroke_reference": "compare.py's field 'stroke' row is now the fitted line at load-off (D x s_lo), the cells' definition (stroke start -> load-off), was the full amplitude D."
  }
 }
