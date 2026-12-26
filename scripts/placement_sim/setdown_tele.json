@@ -95,5 +95,11 @@
   "TE": "scored on seeds 20-24 (15 walls; run_cell's first 15 jobs), paired against E2's same walls; the run is stopped once those 15 are written. Field differences (TE - field) as registered, on the 15 walls.",
   "borderline": "extend TE to 60 walls (seeds 25-39 added, nothing rerun) if a deciding interval end lies within a quarter of its half-width of its threshold (Q3 base: 0 for paired and TE - field; P-ranges: their edges) or a V1 estimate lies within 1 % of a band edge.",
   "NE": "kept (5 walls, option off; E2 ran on 14bbeff, this tree is 1e58f29)."
+ },
+ "amendment_4": {
+  "when": "2026-12-26, after TE's 15 walls were scored (compare_E2s_TE, v1_like), before any further TE wall is run",
+  "borderline": "amendment 3's rule fires on P5 only: paired TE - E2 base moment per share +0.001 [-0.006, +0.008]; the lower end lies 0.001 below the edge -0.005, within a quarter of the half-width (0.0018). Q3 (paired [-0.006, +0.008] around 0; TE - field [+0.026, +0.079]), V1 (TE base 1.59 % below the band edge) and P1-P4, P6 are not borderline.",
+  "run": "TE extended to 60 walls (seeds 20-39), same flags, tree and run_cell (skips walls already written). Seeds 25 (3 walls) and rot90 s26 finished before the stop and are kept as written; d45 s26 and store s26 were killed mid-run, no csv, and run now. Paired against E2 on the walls ok in both (E2 has 58 csvs with set-downs).",
+  "verdicts": "all registered verdicts (P1-P6, Q3, V1 on TE) are taken from the 60 walls; the 15-wall numbers are reported beside."
  }
 }
