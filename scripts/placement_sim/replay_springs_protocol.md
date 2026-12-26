@@ -70,3 +70,9 @@ Test 1 (records attribution `test1_v2`, `FREEZE.md`) cannot score a spring versi
 2. 16 Nov: one look, entered in `test1_springs/look16.log` before it is made. ej and ej_off on the 11 stems
    of 16 Nov (field and twin). One testable cell (lowering in the air, closed loop); the other cells are
    report only.
+
+## Amendment 1 (2026-12-26, before any scoring run; user decision)
+
+The work focuses on the 18 Nov data. The 16 Nov look is dropped: test 1 is scored on 18 Nov only, 3
+testable cells. No 16 Nov stem is run, field or twin, and 16 Nov is reported as not looked at.
+Everything else is unchanged.
