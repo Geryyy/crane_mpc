@@ -1,0 +1,37 @@
+{
+ "what": "Set-down telescope (PREREG 2026-12-26, entry 'no Saint Venant-Kirchhoff fallback', item 1): what moves the crane's telescope between first contact and load-off while the simulated one holds, why the cylinder travels more than its command, and whether that explains the simulation's remaining extra base moment. Step 1 (diagnosis) is fixed here before any field-against-simulation number of this protocol is computed. Step 2 (at most one fix, off by default) and step 3 (V1 like for like) get their own entries before their runs; step 3's field band is committed before the simulation is scored.",
+ "known_before_this_commit": [
+  "Lead check from the raw bags (11 strokes, contact_load windows): telescope encoder +8.9 mm, controller reference +10.7 mm, integrated controller output +2.1 mm, telescope effort +6.6 kN; simulated telescope (cell F) -0.6 mm.",
+  "contact_load cell F (arm k, d x29.1): base moment per unit unload 1.075 [1.067, 1.083] x W reach against the crane's 1.038 [1.014, 1.063]; H_r / V -0.159 against -0.066; pendulum tip change -7.9 against -11.4 mrad; pivot radial travel +3.8 against +11.1 mm. The crane's telescope force change is 25 % short of what boom and arm predict.",
+  "placement_sim/moves.py solves free grip targets with the seed's telescope ('pinned, as the grip server does'), so every simulated grip descent holds q4. The deployed grip_trajectory._descend pins q4 on a straight line from the measured q4 to the telescope of the free target solve, and the deployed grip server's free solve (AnalyticIKSolver) takes q4 off a 120-point grid by a midrange + 0.1 x seed cost (concrete_block_motion_planning dacd50d, 13 Nov, main on 18 Nov; byte-identical in the sim trees).",
+  "One 18 Nov stroke looked at (15-31-09-run1 c0_b1): the telescope reference ramps +51.7 mm over the stroke on a minimum-jerk course, the encoder runs 3-5 mm ahead of it, the controller output stays near 0.",
+  "Deployed q4 gains (crane_controller_hydraulic_a2b_jtc_pid_pzs100.ros2_control.yaml): ff 1.0, p 1.0, i 0, d 0.3302. Deployed Psi 18 Nov (34929c9): telescope extend step at u = 0+, retract none (wiki hydraulics 6.4). The sim's --act-map telescope gain is 3.0 at the smallest positive bin, 0.45 negative; breakaway + 0, - 9.7 mm.",
+  "Nothing else of the quantities below has been computed on either side."
+ ],
+ "data": {
+  "field": "18 Nov host bags, contact_load's 11 strokes (9 placements, 4 recordings; scratch contact_load/field_rows.csv windows). /trajectory_controllers/controller_state (reference, feedback, error, output), /setpoints_compensated, /cranedata (sa pressures, valve currents, encoder), /joint_states (by name), /rosout (grip_traj_server). Caches in scratch only (setdown_tele/extract.py).",
+  "sim": "contact_load cell F (cds-ebc ~/cbs_attr_replay/cl/runs/F, 60 walls, 82870e2) through contact_load/sim_rows.py rows; step 2's cell on its own run.",
+  "seen": "16 Nov not used in steps 1-2; any look later is logged first in PREREG. ~/Documents/records_mpc and ~/Documents/control_recordings are not opened."
+ },
+ "step1": {
+  "Q1_reference": {
+   "question": "What sets the crane's telescope reference during the set-down?",
+   "hypothesis": "The deployed descent: q4_ref(t) = q4_0 + D x minjerk((t - t0) / T), T = min(max(distance / 0.05, 1), 5) x slow_down from the stroke's logged grip request, D = q4 of the deployed grip server's free IK at the request's measured joints and logged target less the measured q4.",
+   "measures": "per stroke: least-squares fit of the controller reference q4 from the request to load-off (t0 on a 0.01 s grid, q4_0 and D linear); fit RMS; D against the deployed _ik_solve run unchanged (deployed_ik.py; joints from /joint_states at the request, rotator wrapped as the server does; target and phi as logged, the 27 corners of the +-5 mm rounding box and phi +-0.05 deg give its range).",
+   "decision": "explained if the fit RMS is at most 0.5 mm in at least 9 of 11 strokes and D lies inside the IK range +-0.5 mm in at least 9 of 11; otherwise not explained (then the reference's source is searched in the behaviour tree and controller logs, reported)."
+  },
+  "Q2_travel": {
+   "question": "Why does the telescope encoder travel more than the integrated controller output over first contact .. load-off?",
+   "measures": "window first contact .. load-off (contact_load's): encoder (controller feedback; also /cranedata sa), reference, integrated output u and its parts (feed-forward = reference rate, P = 1.0 x error, D = 0.3302 x error change; reconstruction RMS reported), integrated valve-curve delivery of the recorded Psi output (the sim's sa H table, actuation.CHAIN), share of Psi samples > 0 and < 0, valve current, telescope effort change and the passive give it implies at the C3 spring (- change / 3.5e6 N/m), and the sim's --act-* telescope layer (map, dead time, breakaway, cell F's flags) driven open loop by the recorded u from 2 s before first contact. Means over strokes, 95 % bootstrap over placements.",
+   "candidates": {
+    "passive": "passive give under the axial unload: encoder - valve-curve delivery has the sign and, within a factor 2, the size of the C3 give",
+    "pi": "the PI part: reported as the controller's reaction (u = feed-forward + P + D); it explains the excess only if the plant delivers what u asks (valve-curve delivery within 3 mm of integrated u)",
+    "command_path": "below u (Psi's extend step and the valve curve deliver more than small positive u): valve-curve delivery within 3 mm of the encoder travel with its interval overlapping the encoder's, and integrated u not"
+   },
+   "decision": "each candidate supported / not supported by its rule; more than one may hold; none: not explained."
+  },
+  "sim_same_definitions": "cell F on the same window and definitions (report only): telescope reference change (probe qref3), travel (q3 plant), integrated JTC output (u3), integrated C3 input (c3in3, after the --act-* layer), telescope C3 force change (tau3); contact_load step 1 measures (kappa, rho_base, rho_slew, H_r / V, tip change, pivot radial travel) as in amend1.py."
+ },
+ "fix_rule": "At most one fix, off by default, registered as amendment 1 with its predictions before its run. Preferred: reproduce what the deployed system does (if Q1 is explained, the deployed grip server's telescope choice in the simulated grip moves) or a measured give (if Q2 says passive); no fitted term. If neither is justified, no fix.",
+ "step3_V1": "Like for like (PREREG, 'no Saint Venant-Kirchhoff fallback'): per set-down, OLS slope with intercept of the spring angle (field: elastic_joints field_steps.py's base and boom signals, IMU gains fitted as there; simulation: base and boom spring angles) on the boom's effort share over first contact .. load-off, one script and one window for both sides (setdown_tele/v1_like.py). Stiffness = sum x^2 / sum x slope through origin over set-downs, x = W reach (base), W (reach + 0.18) (boom), reach at the first-contact row from geom.py's TCP. 95 % bootstrap 4000, field over placements, simulation over walls. The field band is that script's field interval, committed (setdown_tele README + PREREG) before any simulated cell is scored by it. Scored cells: F and the fix cell. Pass: the cell's estimate inside the field band; reported for base and boom; the telescope ratio stays as registered (not re-scored)."
+}
