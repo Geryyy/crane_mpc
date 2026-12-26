@@ -54,6 +54,8 @@ every plant step: half width f0 + f1 x the boom's C3 force, N m (`ring` sw: f0, 
 stands in for the tipping moment); stiff (2 steps, impedance 0.9999), so it holds the tilt torque
 without creep. A joint torque: the chain's slew lost motion goes off with it (`chain_band` sw 0),
 C3's force state builds against it.
+`--slew-hold F`: the slew joint stands on Coulomb friction (half width F, N m) while the chain's
+delayed slew setpoint is 0; C3's slew force restarts from the plant's hold force when it opens.
 `--act-descent`: boom lowering with a block in the jaws (`observe_load`, run_wall only) in place of
 the load-blind map row, and a boom lag; `descent`, attribution/descent. The in-air law holds while
 the block lands: the field's landing rate is a closed-loop reading the rigid contact here stalls on.
@@ -192,6 +194,8 @@ def add_arguments(parser) -> None:
                        help="H at the Psi step = the built-up flow measured there")
     group.add_argument("--slew-ring", action="store_true",
                        help="slewing-ring friction on the slew joint (frictionloss), by boom force")
+    group.add_argument("--slew-hold", type=float, default=None, metavar="F",
+                       help="N m, friction holding the slew joint while its valve is shut")
     group.add_argument("--act-psi-key", action="store_true",
                        help="--act-map on the day's Psi: u -> Psi_1118^-1(Psi_day(u)) on sw, sa")
     group.add_argument("--boom-i", type=float, default=None, metavar="GAIN",
@@ -283,6 +287,11 @@ def wrap(actuator, options, timestep, plant=None):
         if plant is None:
             raise SystemExit("--slew-ring needs the plant")
         layer = Ring(layer, plant, options, actuator)
+    if getattr(options, "slew_hold", None) is not None:
+        if plant is None or getattr(options, "slew_ring", False) or not (
+                chain_on(options) and chain_axes(options)[AXES.index("sw")]):
+            raise SystemExit("--slew-hold needs the plant and the slew on the chain, no --slew-ring")
+        layer = Hold(layer, actuator, plant, options.slew_hold)
     return layer
 
 
@@ -516,6 +525,7 @@ class Chain:
         for i in self.band_load:
             self.taken[i] = self.limits(i)[0 if moving[i] > 0 else 1] if moving[i] else 0.0
         self._last = None
+        self.shut = sp0 == 0.0  # delayed setpoint 0, per axis
 
     def h_inverse(self, i, v) -> float:
         x, y = self.h[i][0 if v >= 0 else 1]
@@ -568,6 +578,7 @@ class Chain:
         sp = self.delay(now)
         for i in self.dead_open:
             sp[i] = np.sign(sp[i]) * min(abs(sp[i]), abs(now[i])) if sp[i] * now[i] > 0.0 else 0.0
+        self.shut = sp == 0.0
         target = np.empty(len(AXES))
         self.reach[np.sign(sp) != self.side] = 0.0  # through closed: rising again
         self.side = np.sign(sp)
@@ -646,6 +657,40 @@ class Creep:
 
     def step(self, u, dq) -> np.ndarray:
         return self.inner.step(self.command(u), dq)
+
+
+class Hold:
+    """--slew-hold on `layer`: slew frictionloss F on `plant` while the slew valve is shut."""
+
+    def __init__(self, layer, inner, plant, half) -> None:
+        self.layer, self.inner, self.plant, self.half = layer, inner, plant, float(half)
+        self.chain = layer if isinstance(layer, Chain) else layer.chain
+        self.sw = AXES.index("sw")
+        self.dof = plant._planned_dof[self.sw]
+        model = plant.model
+        model.dof_solref[self.dof] = (2.0 * model.opt.timestep, 1.0)  # as Ring
+        model.dof_solimp[self.dof, :2] = 0.9999
+        self.held = False
+
+    def __getattr__(self, name):
+        return getattr(self.layer, name)
+
+    def reset(self, tau=None, u=None) -> None:
+        self.layer.reset(tau, u)
+        self.held = False
+        self.plant.model.dof_frictionloss[self.dof] = 0.0
+
+    def command(self, u) -> np.ndarray:
+        return self.layer.command(u)
+
+    def step(self, u, dq) -> np.ndarray:
+        v = self.layer.command(u)
+        shut = bool(self.chain.shut[self.sw])
+        if self.held and not shut:
+            self.inner.tau[self.sw] = self.plant.h_eff[self.sw]
+        self.held = shut
+        self.plant.model.dof_frictionloss[self.dof] = self.half if shut else 0.0
+        return self.inner.step(v, dq)
 
 
 class Ring:

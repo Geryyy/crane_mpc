@@ -66,3 +66,20 @@ def test_ring_width_follows_the_boom_force():
     assert tuple(model.dof_solref[2]) == (1e-3, 1.0)
     ring.step(np.array([0.0, 1e5, 0, 0, 0]), None)  # stub C3 returns its command as the force
     assert model.dof_frictionloss[2] == pytest.approx(2100.0)
+
+
+def test_slew_hold_stands_while_the_valve_is_shut():
+    model = argparse.Namespace(dof_solref=np.zeros((3, 2)), dof_solimp=np.zeros((3, 5)),
+                               dof_frictionloss=np.zeros(3), opt=argparse.Namespace(timestep=5e-4))
+    plant = argparse.Namespace(model=model, _planned_dof=np.array([2, 0, 1]),
+                               h_eff=np.array([-300.0, 0, 0, 0, 0]))
+    hold = built("--act-chain", "--chain-axes", "sw", "--slew-hold", "1604", plant=plant)
+    hold.inner.tau = np.array([900.0, 0, 0, 0, 0])
+    friction, force = [], []
+    for u in [0.0] * 3 + [0.01] * 15 + [0.0] * 15:
+        hold.step(np.array([u, 0, 0, 0, 0]), None)
+        friction.append(model.dof_frictionloss[2])
+        force.append(hold.inner.tau[0])
+    dead = 10  # chain dead time 0.10 s at 0.01 s
+    assert friction == [1604.0] * (3 + dead) + [0.0] * 15 + [1604.0] * (15 - dead)
+    assert force[3 + dead - 1] == 900.0 and force[3 + dead] == -300.0
