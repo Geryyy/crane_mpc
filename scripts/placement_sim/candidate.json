@@ -1,0 +1,32 @@
+{
+  "what": "Candidate v1 of the placement simulation (crane digital twin), named before any scoring. Scored once on the registered sim-fidelity metric (PREREG test 1 and test 2) for 18 Nov, plus the 16 Nov transfer check. Not frozen: later candidates get their own entry.",
+  "tree": {
+    "branch": "feat/attr-candidate",
+    "commit": "175ba31 = spring joints 14bbeff (release sequence, release ramp, old hang terms) + contact_load protocol 82870e2 + tick window 749d5c0",
+    "siblings": "as cds-ebc ~/cbs_attr_replay/trees/14bbeff (symlinks into ~/cbs_study/r1224_relseq/ws); the tree is cds-ebc ~/cbs_attr_replay/trees/175ba31",
+    "env": "~/cbs_study/r1224_relseq/env.sh; cds-ebc ~/cbs_attr_replay/cand/env.sh",
+    "tests": "placement_sim tests on cds-ebc at 175ba31: 44 passed"
+  },
+  "flags": {
+    "18_nov": "exactly cds-ebc ~/cbs_attr_replay/cl/runs/F/flags.txt (md5 dd56c16e8916d83bb14f6661adf55cd9): mech actuation + S1 slew, release sequence + ramp, springs on, arm stiffness and damping x29.1; copy cand/flags_18.txt",
+    "16_nov": "the same line with the 16 Nov measured inputs only (PREREG data roles): truck roll -0.0173 and pitch -0.0158 (was -0.0201, 0.0002), --lidar-tf-nominal, --day 1116, --chain-psi 1116 (that day's command-correction map); cand/flags_16.txt (md5 70a69ecda0fddf5e978840f31afd0e1d). Actuation parameters stay the 18 Nov ones (18 Nov is the ground truth); the mech comparison for 16 Nov was built the same way (mech flags + --day 1116 --chain-psi 1116)"
+  },
+  "runs": {
+    "cells": "C18 and C16: plans wall_2_1_d45, wall_2_1_rot90, wall_2_1_store (18 Nov) and wall_2_1, wall_2_1_rot90, wall_2_1_store (16 Nov), seeds 20-39 each, 60 walls per cell; runner cds-ebc ~/cbs_attr_replay/ej/run_cell.py (as cells E2, F), at most 8 workers",
+    "rerun_null": "wall_2_1_d45 seeds 20-24 (5 walls) rerun on the same tree and flags_18, compared with C18 csv and npz byte for byte (cds-ebc reruns were exact in contact_load, 15 of 15)",
+    "16_nov_plans": "all three plans, not plain and store only as the earlier report-only cells: the field has walls of all three, and test 2 scores plan-matched days"
+  },
+  "scorers": {
+    "test_2": "records/analysis_2026-11-18/attribution/tick_window/check_v2t.py (md5 9b06f741a11c3a985329853646ed7393, outer repo 008b0129), unchanged, as `check_v2t.py CELL --day 18|16 --name NAME --out DIR`; first contact = hinge of the boom joint effort; the 16-cell family (15 on 16 Nov) and pass rule at most 3 outside (12 of 15 on 16 Nov) as PREREG 2026-12-23; sensitivity markers and hang reconstructions as that script prints them",
+    "test_1": "the test1_v2 method as frozen (FREEZE.md, scored on the pivot, testable cells of testable_pivot.csv). Known before the runs: the replay harness (replay.py build, fidelity_sp, v2lib configs) does not carry spring joints (springs.py is imported by world.py only, not by replay.py) nor the release options, and takes no --elastic-joints flag, so test 1 cannot be run on this candidate. No new harness is built. Test 1 for the candidate is reported as not run.",
+    "reported_only": "walls completed, in-tolerance rate, RMS final error from the run csvs / phase2/check.py, no verdict"
+  },
+  "comparison": {
+    "mech": "the earlier registered best, existing cells rescored by the same test-2 scorer, no new runs: 18 Nov cbs_mech_r1224/studies_mech/scan/h17_o1/S/mech (registered) and relseq mech_rs (release sequence on); 16 Nov cbs_tune_contact_r1224/motion/mech1116_before (60 walls, seeds 20-39, all three plans)"
+  },
+  "seen_data": {
+    "16_nov": "seen during development, transfer check only, not a blind test. Each look is logged before it is made in records/analysis_2026-11-18/attribution/candidate/look16.log",
+    "reserved": "~/Documents/records_mpc and ~/Documents/control_recordings not opened"
+  },
+  "pass": "test 2: at most 3 of the 16 cells outside on 18 Nov (at most 3 of 15 on 16 Nov), as PREREG; test 1: pass counts per cell as PREREG, if it could run"
+}
