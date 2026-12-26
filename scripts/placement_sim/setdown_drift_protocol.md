@@ -31,3 +31,11 @@ second value, no rerun with another rule.
 - the in-air sequence still works: settle timeouts at most 2 more than N, complete walls at most 2 fewer.
 
 Otherwise not accepted; the option stays off.
+
+## Result (149730f, cell C against N, 15 walls)
+
+Not accepted; `--grasp-com` stays off.
+- Missed: store hang +3.6 [-1.6, +7.7] mrad; drift RMS 33.0 -> 34.7 mm, +1.7 [-4.6, +6.9]; three test-2 terms pushed out, away
+  from the field (pre-lowering miss across, in-air hang along, touchdown across).
+- Met: store slew error -3.5 [-5.0, -2.3] mrad; slew part of the drift inside; touchdown +1.1 mm; no settle timeouts, 11 of
+  15 walls complete as in N.
