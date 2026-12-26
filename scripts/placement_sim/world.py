@@ -324,6 +324,7 @@ class World:
         self.carried, self.where[block_id] = block_id, "hand"
         self.hand_pos = np.r_[shift, self.hand_pos[2] if hang is None else self.tcp_in_k8[2] + hang]
         m.body_pos[self.hand] = self.hand_pos
+        self.offset = np.full(3, np.nan)  # written by _seed's _elastic, also when equal to the last grasp's
         c, s = np.cos(yaw_in_hand / 2), np.sin(yaw_in_hand / 2)
         ct, st = np.cos(tilt / 2), np.sin(tilt / 2)
         m.body_quat[self.hand] = (s * st, c * ct, -s * ct, c * st)  # Rx(pi), yaw, tilt about jaw y

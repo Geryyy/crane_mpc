@@ -148,7 +148,11 @@ def test_statics_at_three_crane_poses_give_the_refits_tip_and_block():
         s["pickup_reach_m"]["wall_2_1_store"]["c0_b0"], s["HANG_sd_m"] = g["pickup_reach"], 0.0
         s["boom_play_start_rad"] = g["hidden"]  # the crane's at this reading, not after the lift
         w = world.World(opts, ["b"], [False], perc, elmod, None)
-        w.attach("b", g["q"], opts.grasp_yaw_mean, g["offset"], 0.0, g["offset"], run_wall.hangs(opts, ["c0_b0"])[0])
+        for again in (False, True):  # at the same pose: the elastic offset is written again
+            if again:
+                w.release()
+                w.place_block("b", (50.0, 50.0, 0.3, 0.0))
+            w.attach("b", g["q"], opts.grasp_yaw_mean, g["offset"], 0.0, g["offset"], run_wall.hangs(opts, ["c0_b0"])[0])
         w.plant.forward()  # the elastic offset set at the start
         assert w.q[4] == pytest.approx(g["tip_reported"], abs=1e-5)
         assert w.springs.angles[0] == pytest.approx(g["base_spring"], abs=1e-6)
@@ -191,6 +195,9 @@ def test_statics_refuse_what_would_count_twice():
     assert (el.S2, el.A2, el.TIP_ZERO) == (0.0040, -0.0128, 0.0093) and not np.any(opts.in_hand_bias)
     d = run_wall.hangs(opts, ["c0_b0", "c0_b1", "c1_b0"])
     np.testing.assert_array_equal(d, run_wall.hangs(opts, ["c0_b0", "c0_b1", "c1_b0"]))
+    opts.statics["HANG_sd_m"] = 0.0
+    np.testing.assert_allclose(run_wall.hangs(opts, ["c0_b0", "c0_b1", "c1_b0"]), [0.9756, 0.9876, 0.9434], atol=1e-4)  # nearer: deeper
+    assert 0.0 < np.abs(d - [0.9756, 0.9876, 0.9434]).max() < 0.04
     for extra in (["--boom-play", "0.012"], ["--elastic-scale", "gain=1"], ["--pickup-shift", "motion"],
                   ["--measure", "relative"], ["--mount", "tip"], ["--day", "1116"]):
         with pytest.raises(SystemExit):

@@ -300,7 +300,7 @@ def arguments(argv):
         if options.elastic != "elastic" or not options.elastic_joints:
             raise SystemExit("--statics: needs --elastic elastic --elastic-joints")
         if options.boom_play is not None or options.elastic_scale or options.pickup_shift in ("motion", "mixed"):
-            raise SystemExit("--statics: brings play, boom error and slip; not with --boom-play, --elastic-scale, --pickup-shift motion | mixed")
+            raise SystemExit("--statics: play, boom error and block position are measured; not with --boom-play, --elastic-scale, --pickup-shift motion | mixed")
         if options.mount != "column" or options.measure != "absolute":
             raise SystemExit("--statics: needs --mount column --measure absolute")  # perception's tip chain has its own boom error
         if options.day != "1118" or options.plan not in s["pickup_reach_m"]:
@@ -317,8 +317,8 @@ def arguments(argv):
     if options.grasp_com is not None:
         options.grasp_com = json.loads(options.grasp_com.read_text())[options.plan]
     if options.in_hand_offset is not None:
-        if options.grasp_com:
-            raise SystemExit("--in-hand-offset: moves the mass itself, not with --grasp-com")
+        if options.grasp_com or options.grasp_shift_sd:
+            raise SystemExit("--in-hand-offset: moves block and mass itself, not with --grasp-com, --grasp-shift-sd")
         options.in_hand_offset = {
             k: np.array(v, float) for k, v in json.loads(options.in_hand_offset.read_text()).items()
         }
