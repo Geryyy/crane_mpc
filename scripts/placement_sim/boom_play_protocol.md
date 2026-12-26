@@ -39,3 +39,24 @@ Otherwise not accepted; the option stays off. Most at risk: a and g.
 
 **Test 1** (report, no part of the accept rule): replays ej with the play, springs on, 8 placements, level entry closed, lowering in the air closed and open; bounds 5.54 / 6.46 and 11.99 / 10.74 mm. The replay's crane pose is /joint_states, so the encoder's. The play is therefore
 kept on both sides: the simulated encoder is compared with the recorded one, and the loop gets the reported values. The state of the play at the start of each phase comes from the root IMU through the same play. Expected: level entry within 2 mm of ej, lowering open changed by up to 6 mm.
+
+## Amendment 1 (2026-12-26, before any run on the new base): base = candidate v2 + `--idle-off`
+
+**Why.** `valve_hold_protocol.md` and records `attribution/valve_hold/`: the crane switches its controller off after every move, candidate v2 holds with it on. Candidate v2's store walls sit just below a swing threshold: a 0.0002 mrad disturbance before
+the first move makes 17 of 20 run out of settle time. Any option would trip it and look like an effect of the play. `feat/attr-valve-hold` (041cea9) is merged; `--valve-hold` stays off.
+**Already run on plain candidate v2:** 14 walls of Q (seeds 20-24), then stopped. Only their number was looked at, no result. They are extra information, no part of the rule.
+**Code:** the recovery hold after a waypoint descent now reads the reported joints, as the crane's `WaitForMoveComplete` does. Without the play they are the plant's, so nothing else changes.
+
+**Cells**, same seeds: **A** candidate v2 + `--idle-off` (valve_hold's cell A0, reused after bit-identity on some walls; its results were known); I = A + `--in-hand-bias 0`; P = A + `--boom-play 0.012`; **Q = A + `--boom-play 0.012 --in-hand-bias 0`**.
+Everywhere above, N is replaced by A. Accept rule, value and statistics unchanged.
+
+**Known before:** cell A; the open-loop estimate from A's walls: boom above the middle at the reading in 0.54 of the set-downs (rot90 always, d45 and store 0 to 0.42), walk-off across mean -27 mm, sd between slots 12.6. With the controller off in the waits the simulated boom no longer creeps back up.
+
+**Predictions**, Q against A, in place of 1 to 5:
+1. share above the middle at the reading 0.40 to 0.75: rot90 0.8 or more, store 0.5 or less; at contact at the low end in 0.95 or more.
+2. walk-off across: mean -20 to -32 mm, sd between slots 9 to 15.
+3. touchdown term: across 24 to 36 mm (A 23.4), along 18 to 30 (A 30.2). P: across 30 to 42.
+4. drift along and across within 5 mm of I; reported height at first contact within 10 mm of A per plan; in-air passes 0 to +1.
+5. final error +3 to +15 mm.
+6. first store block, height read below the waypoint (A 174 mm, crane 41 to 110; gate 200): 130 to 170 mm, because the true boom stands 0 to 12 mrad above its encoder; walls stopped at that gate: 2 to 7 of 20 (A 7).
+Most at risk: g (final error) and c (along).
