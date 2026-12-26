@@ -28,6 +28,7 @@ def test_hysteresis_closes_per_direction(direction):
 
 class C3:  # stub: delivers the command it gets
     fit = argparse.Namespace(dead_time_s=0.06)
+    _k = np.full(5, 100.0)
 
     def reset(self, tau, u):
         pass
@@ -83,3 +84,15 @@ def test_slew_hold_stands_while_the_valve_is_shut():
     dead = 10  # chain dead time 0.10 s at 0.01 s
     assert friction == [1604.0] * (3 + dead) + [0.0] * 15 + [1604.0] * (15 - dead)
     assert force[3 + dead - 1] == 900.0 and force[3 + dead] == -300.0
+
+
+def test_valve_hold_stiffens_only_shut_axes_and_keeps_the_force():
+    hold = built("--act-chain", "--chain-axes", "sw", "--act-map", "--act-delay", "--valve-hold", "8", "1", "3", "1", "1")
+    seen = []
+    hold.inner.step = lambda v, dq: seen.append(hold.inner._k.copy())
+    for u in [0.0] * 3 + [0.01] * 15 + [0.0] * 15:
+        hold.step(np.array([u, u, u, 0, 0]), None)
+    seen = np.array(seen)
+    assert list(seen[:, 0]) == [800.0] * 13 + [100.0] * 15 + [800.0] * 5  # chain dead time 0.10 s at 0.01 s
+    assert list(seen[:, 2]) == [300.0] * 9 + [100.0] * 15 + [300.0] * 9  # arm 0.06 s
+    assert (seen[:, 1] == 100.0).all() and (hold.inner._k == 100.0).all()

@@ -33,6 +33,9 @@ RELEASE_SEQ = {
     "end": 7.05,  # gripper move done, Deactivate controller
     "lift": 9.52,  # Activate controller for the empty lift
 }
+# --idle-off: WaitForMoveComplete "PI recovery hold", boom arm telescope (fcb6834)
+RECOVER_TOL = np.array([0.005, 0.005, 0.02])  # rad, rad, m; hold_tolerance
+RECOVER_RATE, RECOVER_S, RECOVER_MAX = 0.01, 0.5, 10.0  # rad/s (m/s), s, s
 IN_HAND_SD = np.array([0.005, 0.025])  # m, radial / tangential, per grasp
 # grasp_offset/offsets.csv first_air - pickup, n 26, less the sim's own (v6 -13 +- 19 / +3 +- 33)
 PICKUP_SHIFT_MEAN = np.array([0.0, 0.027])  # m; tan field +29; radial mean flips sign by day
@@ -71,6 +74,9 @@ class Sequence:
     def execute(self, traj, watch=None, linger=0.0):
         """Play a trajectory; with a watch, stop on load-off. Returns the watch state or None."""
         times, q, dq, *eff = traj
+        off = getattr(self.o, "idle_off", False)
+        if off:  # Activate controller
+            self.w.controller(True)
         self.w.watch = watch
         hit = lambda: watch.state is not None  # noqa: E731
         try:
@@ -84,9 +90,27 @@ class Sequence:
             )
             if self.run(self.w.track.end - self.w.t + linger, hit if watch else None):
                 self.w.stop()
-            return None if watch is None else watch.state
+            state = None if watch is None else watch.state
+            if off and state is None and (watch is None or watch.max_above < 0.0):  # not the stroke
+                if watch is not None:
+                    self.recover()
+                self.w.controller(False)
+            return state
         finally:
             self.w.watch = None
+
+    def recover(self):
+        """Hold until boom, arm, telescope are back on the goal and still (--idle-off)."""
+        w, axes = self.w, PLANNED[1:4]
+        since = [w.t]
+
+        def calm():
+            miss = np.abs(w.plant.q[axes] - w.track.q[-1][1:4]) > RECOVER_TOL
+            if miss.any() or np.abs(w.plant.dq[axes]).max() > RECOVER_RATE:
+                since[0] = w.t
+            return w.t - since[0] >= RECOVER_S
+
+        self.run(RECOVER_MAX, calm)
 
     def settle(self, bound, hold_s):
         """Wait for max |dq tip, tilt| <= bound over hold_s, JTC holding."""
@@ -210,6 +234,8 @@ class Sequence:
     def _place(self):
         w, ev, T, A = self.w, self.ev, self.T, self.A
         self.phase("pickup")
+        if getattr(self.o, "idle_off", False):
+            w.controller(False)
         g = self.pickup_offset()
         self.phase("transfer")
         a2b = np.r_[A, A2B_TCP_Z - GRIP_Z]

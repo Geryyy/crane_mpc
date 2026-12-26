@@ -107,3 +107,17 @@ def test_load_off_window_is_ten_rows_in_every_slot():
     for k in range(10, 2900):
         s = sequence.load_off_rows(t, t[k])
         assert (s.start, s.stop) == (k - 5, k + 5)
+
+
+def test_idle_off_waits_with_the_controller_off():
+    seq = clocked(np.zeros(4))
+    del seq.execute
+    w, seq.o.idle_off = seq.w, True
+    w.plant = SimpleNamespace(q=np.zeros(8), dq=np.zeros(8))
+    w.go = lambda *_: (setattr(w, "track", SimpleNamespace(end=w.t + 1.0, q=np.zeros((1, 5)))), w.note("go"))
+    traj = [0.0, 1.0], np.zeros((2, 8)), np.zeros((2, 8))
+    seq.execute(traj)
+    seq.execute(traj, SimpleNamespace(state=None, max_above=-1.0))  # waypoint descent
+    assert w.calls == [(0.0, "on"), (0.0, "go"), (1.0, "off"), (1.0, "on"), (1.6, "go"), (3.1, "off")]
+    seq.execute(traj, SimpleNamespace(state="landed", max_above=0.1))  # stroke: the release switches it
+    assert w.calls[-1][1] == "go"

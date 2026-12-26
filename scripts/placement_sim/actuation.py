@@ -56,6 +56,8 @@ without creep. A joint torque: the chain's slew lost motion goes off with it (`c
 C3's force state builds against it.
 `--slew-hold F`: the slew joint stands on Coulomb friction (half width F, N m) while the chain's
 delayed slew setpoint is 0; C3's slew force restarts from the plant's hold force when it opens.
+`--valve-hold S S S S S`: C3's k x S per axis while its setpoint behind the dead time is 0; a rate
+law, so the force carries over at both ends.
 `--act-descent`: boom lowering with a block in the jaws (`observe_load`, run_wall only) in place of
 the load-blind map row, and a boom lag; `descent`, attribution/descent. The in-air law holds while
 the block lands: the field's landing rate is a closed-loop reading the rigid contact here stalls on.
@@ -196,6 +198,8 @@ def add_arguments(parser) -> None:
                        help="slewing-ring friction on the slew joint (frictionloss), by boom force")
     group.add_argument("--slew-hold", type=float, default=None, metavar="F",
                        help="N m, friction holding the slew joint while its valve is shut")
+    group.add_argument("--valve-hold", type=float, nargs=len(AXES), default=None, metavar="S",
+                       help="C3 k x S per axis while its valve is shut")
     group.add_argument("--act-psi-key", action="store_true",
                        help="--act-map on the day's Psi: u -> Psi_1118^-1(Psi_day(u)) on sw, sa")
     group.add_argument("--boom-i", type=float, default=None, metavar="GAIN",
@@ -292,6 +296,10 @@ def wrap(actuator, options, timestep, plant=None):
                 chain_on(options) and chain_axes(options)[AXES.index("sw")]):
             raise SystemExit("--slew-hold needs the plant and the slew on the chain, no --slew-ring")
         layer = Hold(layer, actuator, plant, options.slew_hold)
+    if getattr(options, "valve_hold", None) is not None:
+        if not active(options) or getattr(options, "slew_hold", None) is not None:
+            raise SystemExit("--valve-hold needs the chain or the --act-* layer, no --slew-hold")
+        layer = ValveHold(layer, actuator, options)
     return layer
 
 
@@ -368,6 +376,7 @@ class Actuation:
         self.moving = np.where(self.sticks, np.sign(u0) * (np.abs(u0) >= self.release), 0.0)
         self.integral = np.zeros(len(AXES))
         self._last = None
+        self.shut = u0 == 0.0  # delayed command 0, per axis
 
     def shape(self, u) -> np.ndarray:
         if not self.map_on:
@@ -410,11 +419,14 @@ class Actuation:
     def command(self, u) -> np.ndarray:
         u = np.asarray(u, float).reshape(len(AXES))
         if self.descent is None:
-            return self.stick(self.delay(self.shape(u)))
+            out = self.delay(self.shape(u))
+            self.shut = out == 0.0
+            return self.stick(out)
         out = self.shape(u).copy()
         if self.share is not None and u[HA] < 0.0:
             out[HA] = self.lowering(u[HA])
         out = self.delay(out)
+        self.shut = out == 0.0
         self.boom += (1.0 - np.exp(-self.dt / self.descent["lag_s"])) * (out[HA] - self.boom)
         out[HA] = self.boom
         return self.stick(out)
@@ -618,6 +630,10 @@ class Hybrid:
         self.empirical.observe_load(share)
         self.chain.observe_share(share)
 
+    @property
+    def shut(self) -> np.ndarray:
+        return np.where(self.mask, self.chain.shut, self.empirical.shut)
+
     def reset(self, tau=None, u=None) -> None:
         self.chain.reset(tau, u)
         self.empirical.reset(tau, u)
@@ -691,6 +707,31 @@ class Hold:
         self.held = shut
         self.plant.model.dof_frictionloss[self.dof] = self.half if shut else 0.0
         return self.inner.step(v, dq)
+
+
+class ValveHold:
+    """--valve-hold on `layer`: C3's k x scale on the axes whose valve is shut."""
+
+    def __init__(self, layer, inner, options) -> None:
+        self.layer, self.inner = layer, inner
+        self.k = inner._k * np.asarray(options.valve_hold, float)
+
+    def __getattr__(self, name):
+        return getattr(self.layer, name)
+
+    def reset(self, tau=None, u=None) -> None:
+        self.layer.reset(tau, u)
+
+    def command(self, u) -> np.ndarray:
+        return self.layer.command(u)
+
+    def step(self, u, dq) -> np.ndarray:
+        v = self.layer.command(u)
+        k = self.inner._k  # as fitted, or world.hold_k's
+        self.inner._k = np.where(self.layer.shut, self.k, k)
+        tau = self.inner.step(v, dq)
+        self.inner._k = k
+        return tau
 
 
 class Ring:
