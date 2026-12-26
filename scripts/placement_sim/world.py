@@ -184,21 +184,24 @@ class Track:
 
 
 class BoomPlay:
-    """--boom-play: the encoder stands until the boom has crossed the width; angle and speed errors as the hardware's filter passes them."""
+    """--boom-play: the encoder stands (--statics: follows `share` of the boom) until the boom has crossed the width; angle and speed errors as the hardware's filter passes them."""
 
-    def __init__(self, width):
-        self.width = width
+    def __init__(self, width, share=0.0, lifted=None):
+        """lifted: boom less encoder after a lift, rad; default the high end."""
+        self.width, self.share = width, share
+        self.lifted = width if lifted is None else lifted
         self.start(0.0)
 
-    def start(self, boom, hidden=None):
-        """Boom angle, rad; hidden: boom less encoder, default the high end (after a lift)."""
-        self.hidden = self.width if hidden is None else hidden
-        self.encoder = boom - self.hidden
+    def start(self, boom):
+        """Boom angle after a lift, rad."""
+        self.hidden = self.lifted
+        self.encoder, self.boom = boom - self.hidden, boom
         self.x, self.dq, self.dv = np.array([self.hidden, 0.0]), self.hidden, 0.0
 
     def update(self, boom):
         """One 10 ms tick: dq, dv = true less reported angle, speed."""
-        self.encoder = min(max(self.encoder, boom - self.width), boom)
+        self.encoder += self.share * (boom - self.boom)
+        self.encoder, self.boom = min(max(self.encoder, boom - self.width), boom), boom
         self.hidden = boom - self.encoder
         a, b = self.x  # crane_hardware.ros2_control.yaml kalman_filter, on the difference (gyro and encoder differ by hidden)
         inn = self.hidden - a
@@ -230,6 +233,8 @@ class World:
         self.springs = springs.Springs(p) if sprung else None
         play = getattr(options, "boom_play", None)
         self.play = BoomPlay(play) if play else None
+        if st := getattr(options, "statics", None):
+            self.play = BoomPlay(st["boom_play_rad"], st["boom_play_share"], st["boom_play_start_rad"])
         name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
         self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
         self.tcp = name(mj.mjtObj.mjOBJ_BODY, TCP_BODY)
@@ -312,11 +317,12 @@ class World:
         self.where[block_id] = "placed"
         self.plant.forward()
 
-    def attach(self, block_id, q, yaw_in_hand=0.0, shift=(0.0, 0.0), tilt=0.0, com=(0.0, 0.0)):
-        """Crane to `q` (canonical eight), block hanging in the jaws, both at rest; com: --grasp-com, m."""
+    def attach(self, block_id, q, yaw_in_hand=0.0, shift=(0.0, 0.0), tilt=0.0, com=(0.0, 0.0), hang=None):
+        """Crane to `q` (canonical eight), block hanging in the jaws, both at rest; com: --grasp-com, m;
+        hang: block centre under the TCP, m (default: elastic's)."""
         m = self.model
         self.carried, self.where[block_id] = block_id, "hand"
-        self.hand_pos = np.r_[shift, self.hand_pos[2]]
+        self.hand_pos = np.r_[shift, self.hand_pos[2] if hang is None else self.tcp_in_k8[2] + hang]
         m.body_pos[self.hand] = self.hand_pos
         c, s = np.cos(yaw_in_hand / 2), np.sin(yaw_in_hand / 2)
         ct, st = np.cos(tilt / 2), np.sin(tilt / 2)
@@ -427,7 +433,7 @@ class World:
         p = self.plant
         q = np.array(q, float)
         if self.play is not None:  # q is the encoder's
-            q[1] += self.play.width
+            q[1] += self.play.lifted
             self.play.start(q[1])
         for _ in range(1 if self.springs is None else 2):  # springs settled, then the hang
             if self.springs is not None:
@@ -525,6 +531,11 @@ class World:
         """Rigid FK of K8 TCP at the reported joints: what planner, JTC and BT see."""
         R = self.data.xmat[self.tcp].reshape(3, 3)
         return self.data.xpos[self.tcp] + self.d_p, self.d_R @ R
+
+    def to_truck(self, p, back=False):
+        """Point (or x, y, z, yaw) in the sim's ground frame -> as lidar and encoders, on the tilted truck, have it."""
+        base = self.springs.angles[0]
+        return np.r_[springs.to_truck(p, -base if back else base, self.plant.q[0]), p[3:]]
 
     @property
     def blocks(self):

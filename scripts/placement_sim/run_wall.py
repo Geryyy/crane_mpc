@@ -265,6 +265,13 @@ def arguments(argv):
         metavar="RAD",
         help="the boom turns this far before its encoder follows (18 Nov: 0.012); needs --elastic-joints",
     )
+    parser.add_argument(
+        "--statics",
+        type=Path,
+        help="json, statics of 18 Nov (statics_1118.json) in place of elastic.py's: boom play with its share and "
+        "start, boom gain error and zero, tip zero, depth in the jaws by pickup reach, slip, lidar and height gate "
+        "in the truck's frame, lidar height error in the jaws; needs --elastic elastic --elastic-joints",
+    )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
@@ -288,6 +295,21 @@ def arguments(argv):
         raise SystemExit("--hold-k-scale: needs --release-seq, five finite scales > 0")
     if options.boom_play is not None and not (options.elastic_joints and options.boom_play > 0.0):
         raise SystemExit("--boom-play: > 0 rad, with --elastic-joints")
+    if options.statics is not None:
+        s = options.statics = json.loads(options.statics.read_text())
+        if options.elastic != "elastic" or not options.elastic_joints:
+            raise SystemExit("--statics: needs --elastic elastic --elastic-joints")
+        if options.boom_play is not None or options.elastic_scale or options.pickup_shift in ("motion", "mixed"):
+            raise SystemExit("--statics: brings play, boom error and slip; not with --boom-play, --elastic-scale, --pickup-shift motion | mixed")
+        if options.mount != "column" or options.measure != "absolute":
+            raise SystemExit("--statics: needs --mount column --measure absolute")  # perception's tip chain has its own boom error
+        if options.day != "1118" or options.plan not in s["pickup_reach_m"]:
+            raise SystemExit("--statics: 18 Nov plans only")
+        if (s["lidar_frame"], s["K_BOOM_scale"], s["TELE_scale"]) != ("truck", 1.0, 1.0):
+            raise SystemExit("--statics: lidar_frame truck and spring scales 1 only")
+    if hasattr(modules[1], "configure"):
+        scales = {k: float(v) for k, v in (x.split("=") for x in options.elastic_scale)}
+        modules[1].configure(scales, *([options.statics] if options.statics else []))
     if options.crane_settings:
         if not options.idle_off or seq is None or options.measure != "absolute":
             raise SystemExit("--crane-settings: needs --idle-off, --release-seq, --measure absolute")
@@ -325,6 +347,14 @@ def in_hand_offsets(options, n):
     """--in-hand-offset: block off the jaw centre per grasp, m in the mount frame; one stream per plan and seed."""
     o, rng = options.in_hand_offset, actuation.stream(options.seed, f"in_hand {options.plan}")
     return o["mean"] + rng.normal(0.0, o["wall_sd"]) + rng.normal(0.0, o["grasp_sd"], (n, 2))
+
+
+def hangs(options, slots):
+    """--statics: block centre under the TCP per grasp, m; depth at the pickup by its reach, scatter, slip."""
+    s, rng = options.statics, actuation.stream(options.seed, f"depth {options.plan}")
+    reach = np.array([s["pickup_reach_m"][options.plan][k] for k in slots])
+    depth = s["HANG_CAPTURE_m"] + s["HANG_CAPTURE_per_m"] * (reach - s["HANG_REACH_m"])
+    return depth + rng.normal(0.0, s["HANG_sd_m"], len(slots)) + s["SLIP_Z_m"]
 
 
 def unit(x):
@@ -367,8 +397,6 @@ def main(argv=None) -> int:
         }
         extra = {"nominal_tf": True} if options.lidar_tf_nominal else {}
         perception.configure(scales or None, rng["perception"], **extra)
-    if hasattr(elastic, "configure"):
-        elastic.configure({k: float(v) for k, v in (s.split("=") for s in options.elastic_scale)})
     plan = yaml.safe_load(PLANS.read_text())["wall_plans"][options.plan]
     items = plan["sequence"]
     blocks = [plan["block_bindings"][it["id"]] for it in items]
@@ -395,6 +423,7 @@ def main(argv=None) -> int:
     slots, refined = [it["id"] for it in items], {}  # refined: K0 refine pose per slot
     trace = {}
     offsets = None if options.in_hand_offset is None else in_hand_offsets(options, len(items))
+    depth = dict(zip(slots, hangs(options, slots))) if options.statics else {}
     for item, block in zip(items, blocks):
         slot, plan_item = item["id"], item
         if options.plan_targets or options.absolute_placement:
@@ -424,6 +453,7 @@ def main(argv=None) -> int:
             shift,
             rng["tilt"].normal(0.0, options.grasp_tilt_sd),
             com,
+            depth.get(slot),
         )
         first = len(world.log)
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
@@ -446,6 +476,8 @@ def main(argv=None) -> int:
         }
         if offsets is not None:
             row["offset_x_mm"], row["offset_y_mm"] = 1e3 * com
+        if depth:
+            row["hang_mm"] = 1e3 * depth[slot]
         row.update(budget(ev, world.log[first:], T, yaw, A, u))
         if options.trace and "t_stroke" in ev and "t_lo" in ev:
             log = np.asarray(world.log[first:])

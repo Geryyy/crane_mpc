@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -129,3 +131,71 @@ def test_boom_play_moves_the_block_not_the_reported_pose():
     assert w.q[4] - tip == pytest.approx(0.010, abs=5e-4)  # id16 less id15: the hidden turn read as swing
     seen = w.fk_tcp()[0] - tcp
     assert abs(seen[2]) < 0.002 and np.hypot(*seen[:2]) > 0.005  # height unseen, sideways a false swing
+
+
+HERE = Path(__file__).parent
+STATICS = ["--elastic", "elastic", "--elastic-joints", "--statics", str(HERE / "statics_1118.json")]
+
+
+def test_statics_at_three_crane_poses_give_the_refits_tip_and_block():
+    """statics_golden.json: records/.../measured_base/statics/cds/sim_check.py, set "final"."""
+    run_wall = pytest.importorskip("run_wall")
+    opts, (perc, elmod) = run_wall.arguments(
+        ["wall_2_1_store", *STATICS, "--truck-roll", "-0.0201", "--truck-pitch", "0.0002", "--grasp-yaw-mean", "-0.02"]
+    )
+    s = opts.statics
+    for g in json.loads((HERE / "statics_golden.json").read_text()):
+        s["pickup_reach_m"]["wall_2_1_store"]["c0_b0"], s["HANG_sd_m"] = g["pickup_reach"], 0.0
+        s["boom_play_start_rad"] = g["hidden"]  # the crane's at this reading, not after the lift
+        w = world.World(opts, ["b"], [False], perc, elmod, None)
+        w.attach("b", g["q"], opts.grasp_yaw_mean, g["offset"], 0.0, g["offset"], run_wall.hangs(opts, ["c0_b0"])[0])
+        w.plant.forward()  # the elastic offset set at the start
+        assert w.q[4] == pytest.approx(g["tip_reported"], abs=1e-5)
+        assert w.springs.angles[0] == pytest.approx(g["base_spring"], abs=1e-6)
+        block = w.block_pose("b")
+        np.testing.assert_allclose(block[:3], g["block"], atol=1e-4)
+        np.testing.assert_allclose(w.to_truck(block)[:3], g["block_truck"], atol=1e-4)
+        np.testing.assert_allclose(w.to_truck(w.to_truck(block), back=True), block, atol=1e-12)
+    k = w.model.body("moved_with_q1").id  # a mark on the column, as the lidar: moves over the ground, not for the truck
+    mark = lambda: w.data.xpos[k] + w.data.xmat[k].reshape(3, 3) @ [1.0, 0.5, 2.5]  # noqa: E731
+    tilted, seen = mark(), w.to_truck(mark())
+    w.data.qpos[w.springs.qpos[0]] = 0.0
+    mujoco.mj_kinematics(w.model, w.data)
+    assert np.linalg.norm(tilted - mark()) > 5e-3
+    np.testing.assert_allclose(seen, mark(), atol=1e-9)
+
+
+def test_boom_play_share_moves_the_encoder_inside_the_play():
+    p = world.BoomPlay(0.0125, 0.35, 0.0112)
+    p.start(1.0)
+    assert p.hidden == pytest.approx(0.0112) and p.encoder == pytest.approx(0.9888)
+
+    def to(x):
+        a = p.boom, p.encoder
+        for v in np.linspace(a[0], x, 50):
+            p.update(v)
+        return p.encoder - a[1]
+
+    assert to(0.990) == pytest.approx(-0.0035) and p.hidden == pytest.approx(0.0047)  # sinks inside: 35 %
+    to(0.950)
+    assert p.hidden == 0.0 and p.encoder == 0.950  # low end: together
+    assert to(0.955) == pytest.approx(0.35 * 0.005) and p.hidden == pytest.approx(0.65 * 0.005)  # turned round
+    assert to(1.000) == pytest.approx(0.045 - (0.0125 - 0.65 * 0.005)) and p.hidden == pytest.approx(0.0125)  # high end
+    assert to(0.995) == pytest.approx(-0.35 * 0.005)
+
+
+def test_statics_refuse_what_would_count_twice():
+    run_wall = pytest.importorskip("run_wall")
+    plan = ["wall_2_1_store", *STATICS]
+    opts, (_, el) = run_wall.arguments([*plan, "--in-hand-offset", str(HERE / "in_hand_1118.json"), "--in-hand-bias", "1"])
+    assert (el.S2, el.A2, el.TIP_ZERO) == (0.0040, -0.0128, 0.0093) and not np.any(opts.in_hand_bias)
+    d = run_wall.hangs(opts, ["c0_b0", "c0_b1", "c1_b0"])
+    np.testing.assert_array_equal(d, run_wall.hangs(opts, ["c0_b0", "c0_b1", "c1_b0"]))
+    for extra in (["--boom-play", "0.012"], ["--elastic-scale", "gain=1"], ["--pickup-shift", "motion"],
+                  ["--measure", "relative"], ["--mount", "tip"], ["--day", "1116"]):
+        with pytest.raises(SystemExit):
+            run_wall.arguments([*plan, *extra])
+    with pytest.raises(SystemExit):
+        run_wall.arguments([a for a in plan if a != "--elastic-joints"])
+    run_wall.arguments(plan[:4])
+    assert (el.S2, el.IN_AIR_HANG) == (0.0229, 0.989 + 0.0256)  # off: model F again

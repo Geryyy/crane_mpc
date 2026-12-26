@@ -211,3 +211,29 @@ def test_crane_settings_load_off_counts_until_the_goal_is_reached():
     w.t, w.feedback = 0.0, lambda: (np.full(5, 0.1), np.zeros(5))
     with pytest.raises(sequence.PlaceFailed):
         seq.execute(traj)
+
+
+@pytest.mark.parametrize("statics, rise", [(None, 0.0), ({"in_jaw_lidar_height_error_m": 0.026}, 0.010)])
+def test_statics_raise_only_a_lidar_reading_in_the_jaws(statics, rise):
+    """Every reading in the truck's frame (stub: 10 mm up), the height error only on the block in the jaws."""
+    seen = {}
+
+    def lidar(w, block, cs, mount):
+        seen.update(cs["priors"])
+        return np.array([4.0, 0.0, 1.0, 0.0])
+
+    w = Clock()
+    w.carried, w.crane_state = "b", dict
+    w.fk_tcp = lambda: (np.array([4.0, 0.0, 2.0]), np.eye(3))
+    w.to_truck = lambda p, back=False: p + [0.0, 0.0, -0.010 if back else 0.010, 0.0]
+    w.perception = SimpleNamespace(measure_block=lidar)
+    seq = sequence.Sequence(w, None, SimpleNamespace(slow_down=1, plan="p", measure="absolute", mount="column", statics=statics))
+    seq.bias, seq.ref = np.zeros(2), None
+    jaws = 0.026 if statics else 0.0
+    z = lambda *a, **k: seq.measure(*a, **k)[2] - 1.0  # noqa: E731
+    assert z("b", 0.3) == pytest.approx(rise + jaws)
+    assert seen["b"][2] == pytest.approx(2.0 + sequence.GRIP_Z - rise)  # prior back into the scan's frame
+    assert z("b", 0.3, ground=True) == pytest.approx(rise)  # stands for the reading before the lift
+    assert z("c", 0.3) == pytest.approx(rise)  # neighbour
+    w.carried = None
+    assert z("b", 0.3) == pytest.approx(rise)  # set down

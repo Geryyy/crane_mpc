@@ -73,6 +73,14 @@ def scenery(mujoco, xml):
     return scene.compile()
 
 
+def to_truck(p, base, slew):
+    """Point in K0 of the level truck (the sim's ground) -> as the truck tilted by the base spring sees it."""
+    c, s, cb, sb = np.cos(slew), np.sin(slew), np.cos(base), np.sin(base)
+    r, t = c * p[0] + s * p[1], -s * p[0] + c * p[1]  # r in the boom plane, outward
+    r, z = r * cb + p[2] * sb, p[2] * cb - r * sb
+    return np.array([c * r - s * t, s * r + c * t, z])
+
+
 class Springs:
     """Stiffness, rest angle and damping of the hinges, kept up to date at the control tick."""
 

@@ -49,10 +49,20 @@ LATERAL_K = (
 
 D4 = 3.157001602823  # telescope base length, URDF dh_trans4
 TERMS = {"gain": 1.0, "self_weight": 1.0, "payload": 1.0}  # configure(); tip zero, hang stay
+MODEL_F = {"S2": S2, "A2": A2, "TIP_ZERO": TIP_ZERO, "IN_AIR_HANG": IN_AIR_HANG}
 
 
-def configure(scales=None):
-    """Scale the structure terms: theta2 gain (S2, A2), self-weight bend, payload droop and bend."""
+def configure(scales=None, statics=None):
+    """
+    Scale the structure terms: theta2 gain (S2, A2), self-weight bend, payload droop and bend.
+
+    statics: --statics file; its boom gain error, zero, tip zero and hang replace model F's (None: model F).
+    """
+    s = statics
+    globals().update(MODEL_F if s is None else {
+        "S2": s["S2"], "A2": s["A2_rad"], "TIP_ZERO": s["TIP_ZERO_rad"],
+        "IN_AIR_HANG": s["HANG_CAPTURE_m"] + s["SLIP_Z_m"],  # at HANG_REACH_m; run_wall.hangs: per grasp
+    })
     unknown = set(scales or {}) - set(TERMS)
     if unknown:
         raise ValueError(f"unknown terms {sorted(unknown)}, known {list(TERMS)}")

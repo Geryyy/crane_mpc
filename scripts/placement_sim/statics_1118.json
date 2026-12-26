@@ -1,0 +1,10 @@
+{
+ "boom_play_rad": 0.0125, "boom_play_share": 0.35, "boom_play_start_rad": 0.0112,
+ "S2": 0.0040, "A2_rad": -0.0128, "TIP_ZERO_rad": 0.0093,
+ "HANG_CAPTURE_m": 0.947, "HANG_CAPTURE_per_m": -0.052, "HANG_REACH_m": 4.93, "HANG_sd_m": 0.010, "SLIP_Z_m": -0.001,
+ "lidar_frame": "truck", "in_jaw_lidar_height_error_m": 0.026,
+ "K_BOOM_scale": 1.0, "TELE_scale": 1.0,
+ "pickup_reach_m": {"wall_2_1_d45": {"c0_b0": 4.19, "c0_b1": 4.19, "c1_b0": 4.19}, "wall_2_1_rot90": {"c0_b0": 5.72, "c0_b1": 6.16, "c1_b0": 5.51}, "wall_2_1_store": {"c0_b0": 4.36, "c0_b1": 4.13, "c1_b0": 4.98}},
+ "interval": {"boom_play_rad": [0.010, 0.016], "boom_play_share": [0.20, 0.45], "boom_play_start_rad": [0.0084, 0.0125], "S2": [-0.0018, 0.0096], "A2_rad": [-0.0165, -0.0089], "TIP_ZERO_rad": [0.0056, 0.0131],
+  "HANG_CAPTURE_m": [0.928, 0.973], "HANG_CAPTURE_per_m": [-0.057, -0.038], "SLIP_Z_m": [-0.010, 0.009], "in_jaw_lidar_height_error_m": [0.016, 0.035]}
+}

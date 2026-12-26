@@ -68,6 +68,7 @@ class Sequence:
         self.sd = options.slow_down
         self.within = getattr(options, "in_air_exit", WITHIN)
         self.crane = getattr(options, "crane_settings", False)
+        self.statics = getattr(options, "statics", None)
         self.tol = 0.05  # rad (m), ex_goal_tolerance; lifts 0.20, entry 0.02
         self.sd_fine = self.sd * (FINE_PACE.get(options.plan, 1.0) if self.crane else 1.0)
 
@@ -165,7 +166,8 @@ class Sequence:
         no bias, always absolute. `--measure relative`: the block and the target's reference
         block from one scan, reference at its refined pose, which is also its prior (blockpose
         request prior); a scan that misses the reference, or no reference (course start, plan
-        targets), reads absolute (n_abs).
+        targets), reads absolute (n_abs). `--statics`: in the truck's frame, as the FK; the height
+        error of the block in the jaws not with `ground`.
         """
         if self.crane and block == self.w.carried and not ground and window > 0.1:
             return self.measure_in_hand(block, window)
@@ -178,12 +180,18 @@ class Sequence:
             if block == w.carried:
                 p, R = w.fk_tcp()
                 cs["priors"][block] = np.r_[p + GRIP_Z * R[:, 2], np.arctan2(R[1, 0], R[0, 0])]
+                if self.statics:
+                    cs["priors"][block] = w.to_truck(cs["priors"][block], back=True)
             m = d = None
             if ref is not None:
                 d = w.perception.measure_relative(w, block, ref[0], cs, self.o.mount)
                 m = None if d is None else ref[1] + d
             if m is None:
                 m = w.perception.measure_block(w, block, cs, self.o.mount)
+                if self.statics and m is not None:
+                    m = w.to_truck(m)
+                    if block == w.carried and not ground:
+                        m[2] += self.statics["in_jaw_lidar_height_error_m"]
             if self.o.measure == "relative" and not ground and m is not None:
                 self.ev["n_abs" if d is None else "n_rel"] += 1
             if m is not None:
