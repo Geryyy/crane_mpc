@@ -51,3 +51,12 @@ Otherwise not accepted; the present values stay. Reported with it: final error o
 Most at risk: f, then b.
 
 Referee: ChatGPT (gpt-6.3-astra), one round before this version. Taken up: no extra lag and offset alone as a form, form chosen inside the folds, the crawl's offset not called excluded, lifts and empty moves, chained moves, true boom in rule a, limits for contact height and for terms already outside.
+
+## Result (c26af70 with the new values, cells L and KL, 30 walls each)
+
+**L not accepted; the present values stay.** Pairs with A per slot 5 (d45, rot90), 10 / 9 / 5 (store).
+- Met: a (above; in the walls first descents run past by 21.3 -> 12.6 mrad, crane 12.6); b (largest change +0.7 mm, with and without play); c (drift along -5.5 [-9.7, -1.4], across -2.4 [-6.9, +2.2], slew part -0.3; at most +0.3 without the store top block); d (-0.3 [-1.8, +1.4]);
+  g (no settle wait runs out; complete walls 20 -> 18); h (+2.1 / 0.0 / -3.2 mm).
+- Missed: e, in-air hang across 8.1 -> 10.6 mm, range [6.9, 15.7], field 6.6; f, final error +5.4 [-7.4, +15.9] (limit +5; store alone +4.3 [-26, +26]). Both by little and both mostly from the first block of a wall; one pair left out moves f between +3.0 and +8.1.
+- KL against K (decides nothing): boom high at the store readings 0.94 / 0.88 / 0.83 -> 0.86 / 0.15 / 0.36 (crane 0 of 3); terms outside 9 -> 7 of 16; touchdown along -3.4 [-5.9, -1.3]; drift across -4.0 [-7.5, -0.6]; final error +4.1 [-3.9, +11.5]; first store block stopped by a final in-air miss in 6 walls (K 1).
+- Predictions missed: drift along beyond -4; KL's first store block 0.86 instead of 0.2 to 0.7, touchdown along -3.4 instead of -4 to -14.
