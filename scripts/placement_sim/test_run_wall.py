@@ -65,3 +65,27 @@ def test_grasp_com_tilts_the_hang_and_turns_with_the_rotator(tmp_path):
     d0, d180 = (tilt[k, 0.05] - tilt[k, 0] for k in (0, np.pi))
     assert abs(d0) == pytest.approx(0.0236, abs=0.003)  # 0.05 m x 880 kg / (m g d) of the tool with block
     assert d180 == pytest.approx(-d0, abs=1e-3)
+
+
+def test_in_hand_offset_moves_block_and_mass_and_replaces_the_bias(tmp_path):
+    f = tmp_path / "offset.json"
+    f.write_text('{"mean": [0.05, 0], "wall_sd": [0.02, 0], "grasp_sd": [0.01, 0], "bias_sd": [0.001, 0.005]}')
+    o, (per, el) = run_wall.arguments(["wall_2_1_d45", "--in-hand-bias", "1", "--in-hand-offset", str(f)])
+    np.testing.assert_allclose(o.in_hand_bias, (0.2, 0.2))
+    d = run_wall.in_hand_offsets(o, 3)
+    np.testing.assert_array_equal(d, run_wall.in_hand_offsets(o, 3))
+    o.seed = 1
+    assert not np.any(d[:, 0] == run_wall.in_hand_offsets(o, 3)[:, 0])
+    w = run_wall.W.World(o, ["a", "b"], [False] * 2, per, el, np.random.default_rng(0))
+    q = np.array([0.1, 0.9, 0.0, 0.7, 0.67, np.pi / 2, 0.0, 0.3])
+    seen = []
+    for block, c in zip("ab", (np.zeros(2), d[0])):
+        w.attach(block, q, shift=c, com=c)
+        m, dat = w.model, w.data
+        R = dat.xmat[w.mount].reshape(3, 3)
+        seen.append(np.r_[R.T @ (dat.xpos[w.hand] - dat.xpos[w.mount]), m.body_ipos[w.mount], w.plant.q[5]])
+        w.release()
+    move = seen[1] - seen[0]
+    np.testing.assert_allclose(move[:2], d[0], atol=2e-3)  # elastic offset turns with the hang
+    assert move[3] == pytest.approx(move[0] * run_wall.W.MASS / (run_wall.W.MASS + w.mount_inertial[0]), abs=2e-3)
+    assert abs(move[6]) == pytest.approx(0.475 * d[0, 0], abs=0.004)

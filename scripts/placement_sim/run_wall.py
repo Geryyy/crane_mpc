@@ -34,7 +34,7 @@ import replay  # noqa: E402
 import springs  # noqa: E402
 import world as W  # noqa: E402
 from moves import Moves  # noqa: E402
-from sequence import WITHIN, Sequence, budget, release_seq  # noqa: E402
+from sequence import IN_HAND_SD, WITHIN, Sequence, budget, release_seq  # noqa: E402
 
 PLANS = (
     harness.PACKAGE.parent
@@ -235,6 +235,12 @@ def arguments(argv):
         "mount frame (mass only; the planner keeps the centred load)",
     )
     parser.add_argument(
+        "--in-hand-offset",
+        type=Path,
+        help="json, m: the block sits off the jaw centre, geometry and mass; normal draws in the mount "
+        "frame (mean, wall_sd, grasp_sd); bias_sd (radial, tangential) replaces --in-hand-bias",
+    )
+    parser.add_argument(
         "--grip-ik",
         choices=("seed", "deployed"),
         default="seed",
@@ -263,6 +269,13 @@ def arguments(argv):
         raise SystemExit("--hold-k-scale: needs --release-seq, five finite scales > 0")
     if options.grasp_com is not None:
         options.grasp_com = json.loads(options.grasp_com.read_text())[options.plan]
+    if options.in_hand_offset is not None:
+        if options.grasp_com:
+            raise SystemExit("--in-hand-offset: moves the mass itself, not with --grasp-com")
+        options.in_hand_offset = {
+            k: np.array(v, float) for k, v in json.loads(options.in_hand_offset.read_text()).items()
+        }
+        options.in_hand_bias = options.in_hand_offset["bias_sd"] / IN_HAND_SD
     options.seed = 0 if options.seed is None else options.seed
     options.segments = options.segments or Path.home() / f"cbs_replay_{options.day}"
     return options, modules
@@ -281,6 +294,12 @@ def transfer_start(options, slot):
             f"{path[0]}: no gripper rail joint, the jaws need the recorded q8"
         )
     return segment["q"][0]
+
+
+def in_hand_offsets(options, n):
+    """--in-hand-offset: block off the jaw centre per grasp, m in the mount frame; one stream per plan and seed."""
+    o, rng = options.in_hand_offset, actuation.stream(options.seed, f"in_hand {options.plan}")
+    return o["mean"] + rng.normal(0.0, o["wall_sd"]) + rng.normal(0.0, o["grasp_sd"], (n, 2))
 
 
 def unit(x):
@@ -350,6 +369,7 @@ def main(argv=None) -> int:
     true_placed = {}  # slot -> (plan item, true world pose): what a block really seats on
     slots, refined = [it["id"] for it in items], {}  # refined: K0 refine pose per slot
     trace = {}
+    offsets = None if options.in_hand_offset is None else in_hand_offsets(options, len(items))
     for item, block in zip(items, blocks):
         slot, plan_item = item["id"], item
         if options.plan_targets or options.absolute_placement:
@@ -366,6 +386,10 @@ def main(argv=None) -> int:
             if options.grasp_shift_sd
             else (0, 0)
         )
+        com = options.grasp_com[slot] if options.grasp_com else (0.0, 0.0)
+        if offsets is not None:
+            com = offsets[slots.index(slot)]
+            shift = shift + com
         world.attach(
             block,
             transfer_start(options, slot),
@@ -374,7 +398,7 @@ def main(argv=None) -> int:
             else options.grasp_yaw_mean,
             shift,
             rng["tilt"].normal(0.0, options.grasp_tilt_sd),
-            options.grasp_com[slot] if options.grasp_com else (0.0, 0.0),
+            com,
         )
         first = len(world.log)
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
@@ -395,6 +419,8 @@ def main(argv=None) -> int:
             "target_y": T_w[1],
             "target_z": T_w[2],
         }
+        if offsets is not None:
+            row["offset_x_mm"], row["offset_y_mm"] = 1e3 * com
         row.update(budget(ev, world.log[first:], T, yaw, A, u))
         if options.trace and "t_stroke" in ev and "t_lo" in ev:
             log = np.asarray(world.log[first:])
