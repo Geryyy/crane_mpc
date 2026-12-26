@@ -23,9 +23,11 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wire_chain"))
 
 import actuation  # noqa: E402
-import passive  # noqa: E402
+import crane_model.mujoco_plant as mujoco_plant  # noqa: E402
 import harness  # noqa: E402
 import hyd_plant  # noqa: E402
+import passive  # noqa: E402
+import springs  # noqa: E402
 from crane_model.conventions import canonical_joints  # noqa: E402
 from crane_model.mismatch import perturb_fit  # noqa: E402
 from crane_model.mujoco_plant import TOOL_INDEX, MujocoPlant  # noqa: E402
@@ -98,11 +100,22 @@ def load_segment(path):
     }
 
 
-def build(options, payload_kg):
-    """Build MuJoCo + C3 (or `--plant hyd`) as wire_chain does, payload on the mount."""
-    plant = MujocoPlant(
-        harness.tune_planner.plan_example.description(), options.timestep
-    )
+def build(options, payload_kg, sprung=False):
+    """Build MuJoCo + C3 (or `--plant hyd`) as wire_chain does, payload on the mount.
+
+    sprung: springs.py's hinges, plant.springs (world.py builds its own and leaves this off).
+    """
+    scenery = mujoco_plant.with_scenery
+    if sprung:
+        mujoco_plant.with_scenery = springs.scenery
+    try:
+        plant = MujocoPlant(
+            harness.tune_planner.plan_example.description(), options.timestep
+        )
+    finally:
+        mujoco_plant.with_scenery = scenery
+    if sprung:
+        plant.springs = springs.Springs(plant)  # before the payload: own weight only, as world
     mass = payload_kg if options.payload_mass is None else options.payload_mass
     com = PAYLOAD_COM if options.payload_com is None else options.payload_com
     box = PAYLOAD_BOX if options.payload_box is None else options.payload_box
@@ -115,6 +128,18 @@ def build(options, payload_kg):
     plant.scale_planned_damping(damping)
     passive.apply(plant, options)
     return plant, fit, mass
+
+
+def seat(plant, q):
+    """world._seed on a sprung plant: springs settled at q, then the hang, twice; settled again."""
+    q = np.array(q, float)
+    for _ in range(2):
+        plant.set_state(q)
+        plant.springs.settle()
+        q[PASSIVE] = passive.hang(plant, q)
+    plant.set_state(q)
+    plant.springs.settle()
+    return q
 
 
 def replay(segment, options):

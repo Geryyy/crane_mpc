@@ -48,3 +48,19 @@ def test_elastic_joints_off_adds_nothing_and_unloaded_hanging_on_is_the_rigid_cr
             np.testing.assert_allclose(w.springs.angles, 0.0, atol=1e-12)
         tcp[on] = w.data.xpos[w.tcp].copy()
     np.testing.assert_allclose(tcp[True], tcp[False], atol=1e-9)
+
+
+def test_sprung_replay_plant_seats_the_springs_as_the_world_does():
+    run_wall = pytest.importorskip("run_wall")
+    replay = pytest.importorskip("replay")
+    opts, (perc, elmod) = run_wall.arguments(
+        ["wall_2_1_store", "--elastic", "elastic", "--elastic-joints"]
+    )
+    w = world.World(opts, ["block_0"], [False], perc, elmod, None)
+    q = run_wall.transfer_start(opts, "c0_b0")
+    w.attach("block_0", q)  # _seed
+    plant, _, _ = replay.build(opts, world.MASS, sprung=True)  # springs before the payload
+    seated = replay.seat(plant, q)
+    assert np.abs(w.springs.angles).max() > 1e-3  # loaded: the springs give
+    np.testing.assert_allclose(plant.springs.angles, w.springs.angles, atol=1e-9)
+    np.testing.assert_allclose(seated[world.PASSIVE], w.plant.q[world.PASSIVE], atol=1e-9)
