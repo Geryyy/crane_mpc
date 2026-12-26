@@ -127,11 +127,11 @@ def test_idle_off_waits_with_the_controller_off():
 
 def crane(plan="wall_2_1_d45"):  # --crane-settings on the stub clock; requested moves in seq.asked
     seq = clocked(np.zeros(4))
-    seq.o = SimpleNamespace(slow_down=1, plan=plan, crane_settings=True, idle_off=True, release_seq=[], absolute_placement=False)
+    seq.o = SimpleNamespace(slow_down=1, plan=plan, crane_settings=True, idle_off=True)
     new = sequence.Sequence(seq.w, None, seq.o)
     seq.sd_fine, seq.crane = new.sd_fine, new.crane
     seq.w.carried, seq.w.fk_tcp = "b", lambda: (np.array([seq.w.t, 0.0, 2.0]), np.eye(3))
-    seq.ev |= {"passes": [], "retry": "", "goal_misses": 0}
+    seq.ev |= {"passes": [], "retry": "", "settle_timeouts": 0}
     seq.asked = []
     seq.mv = SimpleNamespace(grip=lambda q, xyz, yaw, phase, sd: seq.asked.append((phase, sd)) or "traj")
     del seq.measure
@@ -188,3 +188,26 @@ def test_crane_settings_failed_approach_is_flown_once_more(fails):
     else:
         seq._place()
     assert flown == ["approach"] * 2 + ["released"] * (fails == 1)
+
+
+def test_crane_settings_load_off_counts_until_the_goal_is_reached():
+    seq = crane()
+    del seq.execute
+    w, seq.tol = seq.w, 0.05
+    w.jtc_on, w.stop = False, lambda: w.note("stop")
+    w.feedback = lambda: (np.full(5, 0.1 * (w.t < 5.0)), np.zeros(5))  # on the goal from 5 s on
+    w.go = lambda *_: setattr(w, "track", SimpleNamespace(end=w.t + 1.0, q=np.zeros((1, 5))))
+    traj = [0.0, 1.0], np.zeros((2, 8)), np.zeros((2, 8))
+    seq.execute(traj)
+    assert [c for _, c in w.calls] == ["on", "off"] and w.calls[-1][0] == pytest.approx(5.2, abs=0.02)
+    w.t, w.calls = 0.0, []
+
+    class Watch:
+        max_above = -1.0
+        state = property(lambda _: "early" if w.t > 4.5 else None)  # plan done at 3.8
+
+    assert seq.execute(traj, Watch()) == "early"
+    assert [c for _, c in w.calls] == ["on", "stop"] and w.calls[-1][0] == pytest.approx(4.5, abs=0.02)
+    w.t, w.feedback = 0.0, lambda: (np.full(5, 0.1), np.zeros(5))
+    with pytest.raises(sequence.PlaceFailed):
+        seq.execute(traj)

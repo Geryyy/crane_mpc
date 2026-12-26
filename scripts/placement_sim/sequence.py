@@ -39,8 +39,8 @@ RECOVER_TOL = np.array([0.005, 0.005, 0.02])  # rad, rad, m; hold_tolerance
 RECOVER_RATE, RECOVER_S, RECOVER_MAX = 0.01, 0.5, 10.0  # rad/s (m/s), s, s
 # --crane-settings, 18 Nov log (measured_base/settings/crane_steps.csv)
 FINE_PACE = {"wall_2_1_d45": 0.5}  # x slow_down: corrections, entry b, re-flies; the tree changed after this wall
-WAIT_S = 2.2  # s, plan + approval press before a move, controller off: median of 55
-GOAL_S = 0.2  # s, goal reached -> controller off
+WAIT_S = 2.2  # s, plan + approval press before a move, controller off: median of 55; transfers 1.8
+GOAL_S = 0.2  # s, joints inside the goal tolerance -> controller off
 SCAN_S = 17.0  # s, two asks of 8 s for one detection
 COM_CLAMP = 0.10  # m, subtree_pick_block
 IN_HAND_SD = np.array([0.005, 0.025])  # m, radial / tangential, per grasp
@@ -100,13 +100,16 @@ class Sequence:
                 dq[:, PLANNED],
                 eff[0][:, PLANNED] if eff else None,
             )
-            if self.run(self.w.track.end - self.w.t + linger, hit if watch else None):
+            hit = hit if watch else None
+            stopped = self.run(self.w.track.end - self.w.t + linger, hit)
+            idle = off and (watch is None or watch.max_above < 0.0)  # not the stroke
+            if self.crane and idle and not stopped:
+                self.wait_goal(hit)
+                stopped = self.run(GOAL_S, hit)
+            if stopped:
                 self.w.stop()
             state = None if watch is None else watch.state
-            if off and state is None and (watch is None or watch.max_above < 0.0):  # not the stroke
-                if self.crane:
-                    self.ev["goal_misses"] += not self.run(5.0, self.arrived)  # goal_time
-                    self.run(GOAL_S)
+            if idle and state is None:
                 if watch is not None:
                     self.recover()
                 self.w.controller(False)
@@ -114,8 +117,14 @@ class Sequence:
         finally:
             self.w.watch = None
 
-    def arrived(self):
-        return np.abs(self.w.feedback()[0] - self.w.track.q[-1]).max() < self.tol
+    def off_goal(self, rotator):
+        """Any planned joint further than its tolerance off the last target."""
+        return np.any(np.abs(self.w.feedback()[0] - self.w.track.q[-1]) > [self.tol] * 4 + [rotator])
+
+    def wait_goal(self, hit):
+        """FollowJointTrajectory: every joint inside the goal tolerance within goal_time."""
+        if not self.run(5.0, lambda: (hit is not None and hit()) or not self.off_goal(self.tol)):
+            raise PlaceFailed("goal not reached")
 
     def recover(self):
         """Hold until boom, arm, telescope are back on the goal and still (--idle-off)."""
@@ -129,7 +138,8 @@ class Sequence:
                 since[0] = w.t
             return w.t - since[0] >= RECOVER_S
 
-        self.run(RECOVER_MAX, calm)
+        if not self.run(RECOVER_MAX, calm) and self.crane:
+            raise PlaceFailed("recovery hold")
 
     def settle(self, bound, hold_s):
         """Wait for max |dq tip, tilt| <= bound over hold_s, JTC holding."""
@@ -140,10 +150,12 @@ class Sequence:
                 self.crane and np.abs(self.w.feedback()[1]).max() > RECOVER_RATE
             ):
                 since[0] = self.w.t
-            return self.w.t - since[0] >= hold_s
+            return self.w.t - since[0] >= hold_s and not (self.crane and self.off_goal(0.10))
 
         ok = self.run(SETTLE_TIMEOUT, calm)
         self.ev["settle_timeouts"] += not ok
+        if self.crane and not ok:
+            raise PlaceFailed("settle")
 
     def measure(self, block, window, ground=False):
         """Mean of the perception over `window` s at 10 Hz, JTC holding; no detection fails.
@@ -275,7 +287,7 @@ class Sequence:
         if mode:
             ev["pickup_shift"] = self.shift
         if self.crane:
-            ev["goal_misses"], ev["retry"] = 0, ""
+            ev["retry"] = ""
         try:
             self._place()
         except PlaceFailed as why:
@@ -295,10 +307,8 @@ class Sequence:
             if not self.crane:
                 raise
             ev["retry"] = str(why)  # SubTreePlaceBlock: once more from the transfer
-            try:
-                clear = self.approach(g)
-            except RuntimeError as why:  # PlanningError
-                raise PlaceFailed(f"retry: {why}") from why
+            w.controller(False)
+            clear = self.approach(g)
         if not clear:
             return self.early_contact()
         self.phase("entry")
@@ -327,7 +337,13 @@ class Sequence:
         self.tol = 0.05
         a2b = np.r_[A, A2B_TCP_Z - GRIP_Z]
         com = (self.told,) if self.crane else ()
-        self.execute(self.mv.a2b(w.q, w.plant.dq[[4, 5]], a2b, self.tool_yaw, *com))
+        try:
+            plan = self.mv.a2b(w.q, w.plant.dq[[4, 5]], a2b, self.tool_yaw, *com)
+        except RuntimeError as why:  # PlanningError
+            if not self.crane:
+                raise
+            raise PlaceFailed(f"planner: {why}") from why
+        self.execute(plan)
         self.settle(0.05, 2.7)
         self.phase("approach")
         if not ev.get("retry"):
@@ -360,6 +376,8 @@ class Sequence:
             m0 = w.t
             meas = self.measure(self.block, 2.7)
             ev["passes"].append((m0, w.t, meas, A - meas[:2]))
+            if self.crane and z_wp - meas[2] >= HEIGHT_BAND:
+                raise PlaceFailed("in-air height")
             if np.hypot(*(A - meas[:2])) >= self.within:
                 raise PlaceFailed("in-air final miss")
         self.off = off
@@ -539,8 +557,7 @@ def budget(ev, log, T, yaw_t, A, u):
     v = np.array([-u[1], u[0]])
     out = {
         k: ev[k]
-        for k in ("n_pass", "n_refly", "n_entries", "n_rel", "n_abs", "early", "settle_timeouts",
-                  "goal_misses", "retry")
+        for k in ("n_pass", "n_refly", "n_entries", "n_rel", "n_abs", "early", "settle_timeouts", "retry")
         if k in ev
     }
     out["early_contacts"] = out.pop("early")
