@@ -137,5 +137,12 @@
   "registered_scope": "GE and HE are scored on seeds 20-24 (15 walls; run_cell's first 15 jobs). E2 in sim_checks and diag.py is E2's same 15 walls (B); NE stays the rerun-null (B2). Predictions and acceptance of amendment 2 unchanged.",
   "borderline": "a verdict is borderline if, on the 15 walls, the 95 % bootstrap interval (over walls) of S1 (GE) contains 0.857 or 1.407, or that of V2's median f or zeta (HE) contains a band edge (f 1.402, 1.588; zeta 0.075, 0.185). Borderline: the cell runs on to 60 walls and the 60 decide. Otherwise the cell is stopped after seeds 20-24 and any later walls already finished are report only.",
   "slew_stop": "check_v2t.py needs at least 10 seeds per plan by default; on 15 walls it runs with --min-seeds 5 (report only, disclosed)"
+ },
+ "record_after_runs": {
+  "when": "2026-12-26 12:25 CET, after scoring; changes no registered rule",
+  "16_Nov": "user decision: 18 Nov only; no 16 Nov look in this task (0 looks); the protocol named no 16 Nov step",
+  "run_size": "HE not borderline on seeds 20-24 (f [0.929, 1.021], zeta [0.107, 0.151]) and stopped at 20 walls (15 scored, 5 report only); GE borderline (S1 [1.326, 1.414] contains 1.407) and ran to 60; its seeds 36-39 ran in a second run_cell on the same flags and tree (3 workers freed by NE), the first one skipped them",
+  "null": "NE: every npz array identical to E2 on 5 of 5 walls; csv differs in e_td_* and e_lidar_* only (tick-window merge), as expected",
+  "post_hoc": "release_dyn course.py (mean courses, V2 shock time, ringing amplitude), boomstep.py (boom load released at the jaws' opening), bags.py (recordings as bootstrap groups): report only"
  }
 }
