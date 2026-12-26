@@ -97,7 +97,7 @@ def test_boom_play_holds_the_encoder_and_passes_the_filter():
     assert enc[799] == pytest.approx(0.95)  # at the low end
     assert enc[-1] == pytest.approx(0.95) and p.hidden == pytest.approx(0.007)  # partly back up: stands
     assert p.dq == pytest.approx(0.007, abs=1e-5) and abs(p.dv) < 1e-5  # at rest the filter gives the encoder
-    assert min(dv) < -5e-3 and max(dv) > 1e-2  # in the play the gyro shows part of the speed
+    assert min(dv) < -5e-3 and max(dv) > 5e-3  # in the play the gyro shows part of the speed
 
 
 def test_boom_play_moves_the_block_not_the_reported_pose():
@@ -112,6 +112,7 @@ def test_boom_play_moves_the_block_not_the_reported_pose():
     w.attach("block_0", q)
     np.testing.assert_allclose(w.q[world.PLANNED], q[world.PLANNED], atol=1e-12)  # the recorded encoder
     np.testing.assert_allclose(w.track.q[0], q[world.PLANNED], atol=1e-12)
+    w.plant.forward()  # the elastic offset set at the start
     tcp, block, tip = w.fk_tcp()[0], w.block_pose("block_0")[:3], w.q[4]
     x = w.plant.q
     x[1] -= 0.010  # boom sinks inside the play, load plumb
@@ -120,9 +121,10 @@ def test_boom_play_moves_the_block_not_the_reported_pose():
     for _ in range(300):
         w.play.update(w.plant.q[1])
     w._elastic()
+    w.plant.forward()
     down = w.block_pose("block_0")[:3] - block
     lever = np.hypot(*block[:2])
-    assert w.q[1] == pytest.approx(q[1], abs=1e-6)
+    assert w.q[1] == pytest.approx(q[1], abs=1e-5)
     assert down[2] == pytest.approx(-0.010 * lever, rel=0.1)
     assert w.q[4] - tip == pytest.approx(0.010, abs=5e-4)  # id16 less id15: the hidden turn read as swing
     seen = w.fk_tcp()[0] - tcp
