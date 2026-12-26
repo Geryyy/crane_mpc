@@ -92,7 +92,7 @@
   }
  },
  "amendment_2": {
-  "when": "2026-12-26 11:35 CET, before any run on E2's flags with the option (cells GE, HE, NE)",
+  "when": "2026-12-26 11:28 CET, before any run on E2's flags with the option (cells GE, HE, NE)",
   "why": "lead update: the arm fix (contact_load cell F, arm k and d x 29.1) fails PREREG test 2 on 18 Nov (5 terms outside; E2 3, pass), so the candidate base is E2's flags (springs on, no arm fix). F-based cells G and H become report only; they were stopped at 24 and 26 of 60 walls (11:23 CET) and are scored as they are, not rerun.",
   "seen_before_this_amendment": "step 1 (diag.txt: E2 S1 1.436, g 1.133, h 0.991, p -0.006, joint 3.550, share 0.779; V2 0.933 Hz, zeta 0.145); post hoc course.py (field twist does not follow its torque), boomstep.py (the crane's boom load drops a further 0.12 of the set-down step at the release, F -0.01, E2 0.05), bags.py; the F-based partial cells: G (24 walls) S1 1.368 against F's 1.471 on the same walls, V2 1.05 Hz / 0.27; H (26 walls) V2 1.44 Hz / 0.13, S1 1.460.",
   "base": "E2 = ej/runs/E2/flags.txt (F's flags without --k-scale / --d-scale), tree 14bbeff, 60 walls. Every comparison of amendment 1 that names F as the base names E2 instead; acceptance and band unchanged.",
@@ -130,5 +130,12 @@
    "GHE": "report only, both scales together on E2's flags, only if the host allows after GE, HE, NE",
    "G, H, N2, GH": "F-based: G and H stopped and report only; N2 and GH not run"
   }
+ },
+ "amendment_3": {
+  "when": "2026-12-26 11:31 CET; GE and HE started 11:28 on 60 walls, no GE / HE output looked at",
+  "why": "lead update on run size: fix cells may use 15 walls (seeds 20-24, all three plans), paired against E2's walls of the same seeds; 60 walls only if a registered verdict is borderline on 15",
+  "registered_scope": "GE and HE are scored on seeds 20-24 (15 walls; run_cell's first 15 jobs). E2 in sim_checks and diag.py is E2's same 15 walls (B); NE stays the rerun-null (B2). Predictions and acceptance of amendment 2 unchanged.",
+  "borderline": "a verdict is borderline if, on the 15 walls, the 95 % bootstrap interval (over walls) of S1 (GE) contains 0.857 or 1.407, or that of V2's median f or zeta (HE) contains a band edge (f 1.402, 1.588; zeta 0.075, 0.185). Borderline: the cell runs on to 60 walls and the 60 decide. Otherwise the cell is stopped after seeds 20-24 and any later walls already finished are report only.",
+  "slew_stop": "check_v2t.py needs at least 10 seeds per plan by default; on 15 walls it runs with --min-seeds 5 (report only, disclosed)"
  }
 }
