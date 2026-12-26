@@ -39,6 +39,12 @@ class Moves:
         )
         self.model = self.planner.model
         self.cfg = gt.GripTrajectoryConfig()
+        self.deployed_ik = None
+        if getattr(options, "grip_ik", "seed") == "deployed":
+            import deployed_ik
+
+            package = SCRIPTS.parents[1] / "concrete_block_motion_planning"
+            self.deployed_ik = deployed_ik.solver(package)
         self.speed_scale = options.speed_scale
         com = np.asarray(replay.PAYLOAD_COM, float)
         self.payload = Payload(
@@ -62,10 +68,18 @@ class Moves:
         return self._pose(q)[0]
 
     def ik(self, xyz, yaw, seed, fixed_joints=None):
-        """Hanging TCP at (xyz, yaw); telescope held at the pinned value, else the seed's."""
+        """Hanging TCP at (xyz, yaw); telescope held at the pinned value, else the seed's
+        (--grip-ik deployed: the deployed grip server's own pick)."""
         q = np.array(seed, float)
         if fixed_joints:
             q[3] = next(iter(fixed_joints.values()))
+        elif self.deployed_ik is not None:
+            s = q.copy()
+            s[6] = np.arctan2(np.sin(s[6]), np.cos(s[6]))  # grip server _get_q0
+            pick = self.deployed_ik(np.asarray(xyz, float), yaw, s)
+            if pick is None:
+                return None
+            q[3] = pick[3]
 
         def residual(q):
             p, y = self._pose(self._hung(q))
