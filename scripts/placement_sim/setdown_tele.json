@@ -53,5 +53,24 @@
    "P6_radial": "radial / vertical pivot force not less negative: paired T - F <= +0.010"
   },
   "acceptance_Q3": "Does the telescope travel explain the remaining base excess? explained if T - field (rho_base) contains 0 and paired T - F excludes 0 below; partial if paired excludes 0 below but T - field excludes 0; not explained if paired contains 0 or lies above 0. The option is the deployed harness either way; its adoption is the lead's decision and is reported with its side effects."
+ },
+ "step3_band": {
+  "when": "2026-12-26, computed by setdown_tele/v1_like.py field (out/v1_like_field.txt) before any simulated cell is scored by it; cells T and N2 running, not read",
+  "field": "18 Nov, 11 set-downs, 9 placements; IMU gains id13 1.0302 (field_steps.gain_fit); rows 25-80 per set-down; effort share 0.106 at first contact, 0.854 at load-off",
+  "base_N_m_per_rad": [
+   12620000.0,
+   [
+    12020000.0,
+    13440000.0
+   ]
+  ],
+  "boom_N_m_per_rad": [
+   10750000.0,
+   [
+    9968000.0,
+    12200000.0
+   ]
+  ],
+  "cells": "F (contact_load, rows on disk) and T; pass if the cell's estimate lies inside the band; the springs' stiffness unchanged (base 1.27e7, boom 1.121e7)"
  }
 }
