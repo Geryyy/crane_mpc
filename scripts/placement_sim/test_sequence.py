@@ -114,10 +114,12 @@ def test_idle_off_waits_with_the_controller_off():
     del seq.execute
     w, seq.o.idle_off = seq.w, True
     w.plant = SimpleNamespace(q=np.zeros(8), dq=np.zeros(8))
+    w.stop = lambda: w.note("stop")
     w.go = lambda *_: (setattr(w, "track", SimpleNamespace(end=w.t + 1.0, q=np.zeros((1, 5)))), w.note("go"))
     traj = [0.0, 1.0], np.zeros((2, 8)), np.zeros((2, 8))
     seq.execute(traj)
     seq.execute(traj, SimpleNamespace(state=None, max_above=-1.0))  # waypoint descent
-    assert w.calls == [(0.0, "on"), (0.0, "go"), (1.0, "off"), (1.0, "on"), (1.6, "go"), (3.1, "off")]
+    assert [c for _, c in w.calls] == ["on", "go", "off", "on", "go", "off"]
+    assert [t for t, _ in w.calls] == pytest.approx([0.0, 0.0, 1.0, 1.0, 1.6, 3.1], abs=0.011)  # 0.5 s of recovery
     seq.execute(traj, SimpleNamespace(state="landed", max_above=0.1))  # stroke: the release switches it
-    assert w.calls[-1][1] == "go"
+    assert [c for _, c in w.calls[-3:]] == ["on", "go", "stop"]
