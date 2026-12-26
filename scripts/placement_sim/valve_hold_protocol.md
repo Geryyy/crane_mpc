@@ -39,3 +39,12 @@ f. with B only: replays, level entry lower on both axes and lowering in the air 
 Also for any offset cell: rule a of `in_hand_protocol.md` (store hang +2 to +10 mrad against its centred partner, sd within a slot 8 to 14 mrad, in-hand reading 17 to 27 mm) is reported, not used.
 If none passes: both options stay off, the cause stands. If A0 fails only by terms that A makes worse while it copies the crane's software, that is reported as another model error laid open, and left to the lead.
 Sensitivity (report only): B at the low ends of the estimates (2.7 1 3 1 1), on the replays.
+
+## Result (762bd0f; field slots, bootstrap over seeds)
+
+Recommended by the order above: **A0, `--idle-off` alone**. ABO, AO and AB0 miss rules; `--valve-hold` stays off.
+- A0 against N: settle timeouts 0 -> 0, complete walls 19 -> 20 of 30, drift along -0.2 [-5.8, +5.3] mm, its slew part -0.5, touchdown along +1.0, final error +1.4 [-5.3, +9.7], no term pushed out (3 outside, the same).
+  7 of 20 store walls now stop at the first block's height gate (0 before).
+- AO: timeouts 28 (O) -> 0, drift 60 -> 37 mm; in-air hang along pushed out, final error +5.0 mm without the store top block, +68 with it (one block fell).
+- B: replays, lowering in the air closed +3.0 / +3.0 mm (limit +1.0), level entry -0.8 / -2.9; slew range after the last closing 3.35 -> 0.46 mrad. AB0, ABO: slew part of the drift +3.8 mm without the store top block. The arm x30 wall check was not run.
+- Prediction 1 missed: B alone brings 46 timeouts with centred blocks (N 0). It acts for 0.1 s at rest at the start; N's store walls share one transfer just below the swing threshold.
