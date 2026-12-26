@@ -100,3 +100,10 @@ def test_release_seq_early_contact(off_target):
     at = {k: round(t_lo + v, 2) for k, v in R.items()}
     steps = [(at["act"], "on"), (at["free"], "jaws"), (at["end"], "off"), (at["lift"], "on")]
     assert seq.w.calls[:5] == [(0.04, "off"), *steps]  # no second Deactivate
+
+
+def test_load_off_window_is_ten_rows_in_every_slot():
+    t = np.cumsum(np.full(3000, 0.01))  # World.t: float sums, the ends of the window fall an ulp either side
+    for k in range(10, 2900):
+        s = sequence.load_off_rows(t, t[k])
+        assert (s.start, s.stop) == (k - 5, k + 5)
