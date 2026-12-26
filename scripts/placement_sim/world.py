@@ -183,6 +183,30 @@ class Track:
         return q, dq, e0 + (self.eff[i] - e0) * (t - t0) / (t1 - t0)
 
 
+class BoomPlay:
+    """--boom-play: the encoder stands until the boom has crossed the width; angle and speed errors as the hardware's filter passes them."""
+
+    def __init__(self, width):
+        self.width = width
+        self.start(0.0)
+
+    def start(self, boom, hidden=None):
+        """Boom angle, rad; hidden: boom less encoder, default the high end (after a lift)."""
+        self.hidden = self.width if hidden is None else hidden
+        self.encoder = boom - self.hidden
+        self.x, self.dq, self.dv = np.array([self.hidden, 0.0]), self.hidden, 0.0
+
+    def update(self, boom):
+        """One 10 ms tick: dq, dv = true less reported angle, speed."""
+        self.encoder = min(max(self.encoder, boom - self.width), boom)
+        self.hidden = boom - self.encoder
+        a, b = self.x  # crane_hardware.ros2_control.yaml kalman_filter, on the difference (gyro and encoder differ by hidden)
+        inn = self.hidden - a
+        self.dq, bias = a + 0.055243 * inn, b - 0.156957 * inn
+        self.dv = -bias
+        self.x = np.array([a + 0.056813 * inn - 0.01 * b, bias])
+
+
 class World:
     """Plant + JTC + blocks; one `tick` = one 10 ms JTC cycle."""
 
@@ -204,6 +228,8 @@ class World:
         if any(tilt):  # static truck tilt: the ground stays K0's xy plane
             m.opt.gravity[:] = passive.gravity(*tilt, np.linalg.norm(m.opt.gravity))
         self.springs = springs.Springs(p) if sprung else None
+        play = getattr(options, "boom_play", None)
+        self.play = BoomPlay(play) if play else None
         name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
         self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
         self.tcp = name(mj.mjtObj.mjOBJ_BODY, TCP_BODY)
@@ -399,6 +425,9 @@ class World:
         """Plant at q (passive at its hang), JTC holding there, C3 holding the load up."""
         p = self.plant
         q = np.array(q, float)
+        if self.play is not None:  # q is the encoder's
+            q[1] += self.play.width
+            self.play.start(q[1])
         for _ in range(1 if self.springs is None else 2):  # springs settled, then the hang
             if self.springs is not None:
                 p.set_state(q)
@@ -416,7 +445,7 @@ class World:
         if getattr(self.options, "boom_i", None) is not None:
             self.chain.loop._i[1] = self.options.boom_i  # crane 16/18 Nov: 0.05, yaml 0.1
         self.chain.actuator.reset(tau=p.h_eff)
-        self.track, self.jtc_on = Track.hold(self.t, q[PLANNED]), True
+        self.track, self.jtc_on = Track.hold(self.t, self.feedback()[0]), True
         self._elastic()
 
     def _elastic(self):
@@ -454,13 +483,16 @@ class World:
         """Springs carry the payload; elastic's kinematic terms (gain, own bend, tip zero) stay."""
         q = dict(zip(NAMES, self.plant.q))
         self.tip_offset = tip(q, 0.0) if tip is not None else 0.0
-        p_rep, R_rep = self._fk(self.q)  # controller: rigid FK of encoders and tip reading
-        R = self.data.xmat[self.tcp].reshape(3, 3)
-        self.d_p, self.d_R = p_rep - self.data.xpos[self.tcp], R_rep @ R.T
+        self._believe()
         structure = getattr(self.elastic, "_structure", None)
         if structure is None:
             return np.zeros(3)
         return self.springs.kinematic_offset(self.tcp, *structure(q, 0.0))
+
+    def _believe(self):
+        p_rep, R_rep = self._fk(self.q)  # controller: rigid FK of encoders and tip reading
+        R = self.data.xmat[self.tcp].reshape(3, 3)
+        self.d_p, self.d_R = p_rep - self.data.xpos[self.tcp], R_rep @ R.T
 
     def _fk(self, q):
         scratch = self._scratch = getattr(self, "_scratch", None) or self.mj.MjData(
@@ -477,7 +509,16 @@ class World:
         """Joints as the controller reads them."""
         q = self.plant.q
         q[4] += self.tip_offset
+        if self.play is not None:
+            q[1] -= self.play.dq
         return q
+
+    def feedback(self):
+        """Planned joints and rates as the JTC reads them."""
+        q, dq = self.plant.q[PLANNED], self.plant.dq[PLANNED]
+        if self.play is not None:
+            q[1], dq[1] = q[1] - self.play.dq, dq[1] - self.play.dv
+        return q, dq
 
     def fk_tcp(self):
         """Rigid FK of K8 TCP at the reported joints: what planner, JTC and BT see."""
@@ -537,15 +578,15 @@ class World:
             self.data.xfrc_applied[self.mount] = k * np.r_[F, M - np.cross(c, F)]  # M about c
             if k == 0.0:
                 self.fade = None
-        q, dq = p.q, p.dq
+        q, dq = self.feedback()
         q_ref, dq_ref, _ = self.track.sample(self.t)
         _, dq_next, eff_next = self.track.sample(self.t + h)
         if self.jtc_on:
             u = chain.loop.step(
                 q_ref,
                 dq_ref,
-                q[PLANNED],
-                dq[PLANNED],
+                q,
+                dq,
                 feedforward=chain.ff_scale * (dq_next - dq_ref) + eff_next,
             )
         else:
@@ -567,6 +608,9 @@ class World:
             unloading = self.load < MASS - 1.0  # elastic every tick while it sets down
         if unloading or round(self.t / h) % 10 == 0:
             self._elastic()
+        if self.play is not None:
+            self.play.update(p.q[1])
+            self._believe()
         tcp, R = self.fk_tcp()
         pose = self.block_pose(self.carried) if self.carried else np.full(4, np.nan)
         self.log.append(
@@ -589,12 +633,11 @@ class World:
 
     def go(self, times, q, dq, effort=None):
         """Hand the JTC a new trajectory, starting now (planned five columns)."""
-        p = self.plant
-        self.track = Track(self.t, times, q, dq, effort, p.q[PLANNED], p.dq[PLANNED])
+        self.track = Track(self.t, times, q, dq, effort, *self.feedback())
 
     def stop(self):
         """Goal cancelled: the JTC holds where the machine stands."""
-        self.track = Track.hold(self.t, self.plant.q[PLANNED])
+        self.track = Track.hold(self.t, self.feedback()[0])
 
     def controller(self, on):
         """SwitchController: PID reset; on: hold where the machine stands; off: u = 0 into Psi."""

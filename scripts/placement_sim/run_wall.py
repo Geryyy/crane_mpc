@@ -246,6 +246,12 @@ def arguments(argv):
         default="seed",
         help="free grip solves: telescope at the seed's, or picked by the deployed grip server's IK",
     )
+    parser.add_argument(
+        "--boom-play",
+        type=float,
+        metavar="RAD",
+        help="the boom turns this far before its encoder follows (18 Nov: 0.012); needs --elastic-joints",
+    )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
@@ -267,6 +273,8 @@ def arguments(argv):
     stiff = options.hold_k_scale
     if stiff is not None and (seq is None or not np.all(np.isfinite(stiff)) or min(stiff) <= 0.0):
         raise SystemExit("--hold-k-scale: needs --release-seq, five finite scales > 0")
+    if options.boom_play is not None and not (options.elastic_joints and options.boom_play > 0.0):
+        raise SystemExit("--boom-play: > 0 rad, with --elastic-joints")
     if options.grasp_com is not None:
         options.grasp_com = json.loads(options.grasp_com.read_text())[options.plan]
     if options.in_hand_offset is not None:
