@@ -28,5 +28,10 @@
     "16_nov": "seen during development, transfer check only, not a blind test. Each look is logged before it is made in records/analysis_2026-11-18/attribution/candidate/look16.log",
     "reserved": "~/Documents/records_mpc and ~/Documents/control_recordings not opened"
   },
-  "pass": "test 2: at most 3 of the 16 cells outside on 18 Nov (at most 3 of 15 on 16 Nov), as PREREG; test 1: pass counts per cell as PREREG, if it could run"
+  "pass": "test 2: at most 3 of the 16 cells outside on 18 Nov (at most 3 of 15 on 16 Nov), as PREREG; test 1: pass counts per cell as PREREG, if it could run",
+  "amendment_1": {
+    "when": "2026-12-26, after C18 was run and first scored, before any 16 Nov look and before the rerun-null",
+    "what": "check_v2t.py gets option --tick-solve (default off, old cells score byte-identically: mech 18 Nov re-checked equal). The scorer solved the in-hand offset on the old float window, while cells of 175ba31 write the run csv's e_lidar on the tick window (tick_window/README: 'needs new runs'). Without the option the offset residual exceeded its 0.01 mm check and 104 of 170 placed set-downs lost their v2 terms (no plan-matched day, 18 Nov 'not scored'); with it the residual is at most 7e-05 mm and all 170 have all terms. All candidate cells are scored with --tick-solve; mech cells are old-tree runs and are scored without it.",
+    "commands": "check_v2t.py CELL --day 18|16 --name NAME --out candidate/out [--tick-solve]"
+  }
 }
