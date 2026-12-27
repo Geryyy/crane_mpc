@@ -58,6 +58,8 @@ C3's force state builds against it.
 delayed slew setpoint is 0; C3's slew force restarts from the plant's hold force when it opens.
 `--valve-hold S S S S S`: C3's k x S per axis while its setpoint behind the dead time is 0; a rate
 law, so the force carries over at both ends.
+`--slew-one FILE`: the slew as one model in place of its chain and C3 (`--act-chain` tables, lost
+motion, hysteresis, creep, step flow, `--hold-k-scale` have no effect on it); class SlewOne.
 `--act-descent`: boom lowering with a block in the jaws (`observe_load`, run_wall only) in place of
 the load-blind map row, and a boom lag; `descent`, attribution/descent. The in-air law holds while
 the block lands: the field's landing rate is a closed-loop reading the rigid contact here stalls on.
@@ -166,6 +168,7 @@ CHAIN = {
 }
 DEFAULTS.update(CHAIN)
 EDGE_V = 0.002  # rad/s (m/s): H deadband edge = sp where H reaches this
+NM_BAR = 127.24  # slew torque per bar of a chamber
 MOVING_V = 0.0005  # rad/s (m/s): a start faster than this begins at the band edge
 _CREEP_RNG = []  # one generator per process, seeded from options.seed
 
@@ -200,6 +203,8 @@ def add_arguments(parser) -> None:
                        help="N m, friction holding the slew joint while its valve is shut")
     group.add_argument("--valve-hold", type=float, nargs=len(AXES), default=None, metavar="S",
                        help="C3 k x S per axis while its valve is shut")
+    group.add_argument("--slew-one", default=None, metavar="FILE",
+                       help="json: slew by valve driver, two oil chambers, friction by boom force")
     group.add_argument("--act-psi-key", action="store_true",
                        help="--act-map on the day's Psi: u -> Psi_1118^-1(Psi_day(u)) on sw, sa")
     group.add_argument("--boom-i", type=float, default=None, metavar="GAIN",
@@ -279,6 +284,11 @@ def chain_options(options):
 
 def wrap(actuator, options, timestep, plant=None):
     """`actuator` itself when every element is off, so the plant is bit-identical."""
+    if getattr(options, "slew_one", None) is not None:
+        if plant is None or getattr(options, "slew_ring", False) or any(
+                getattr(options, k, None) is not None for k in ("slew_hold", "valve_hold")):
+            raise SystemExit("--slew-one needs the plant, no --slew-ring, --slew-hold, --valve-hold")
+        return SlewOne(actuator, options, timestep, plant)
     if chain_on(options):
         layer = (Chain if chain_axes(options).all() else Hybrid)(actuator, options, timestep)
     else:
@@ -770,3 +780,105 @@ class Ring:
         tau = self.layer.step(u, dq)
         self.set(tau)
         return tau
+
+
+class SlewOne:
+    """
+    --slew-one: slew driven by two oil chambers, the other axes by the --act-* layer and C3.
+
+    Psi -> sp; valve shuts `shut_s` after sp, opens once the delayed sp kept its side for `open_s`;
+    one chamber filled by flow(|sp|) with a lag, the other drained through `outlet`; shut: both trapped.
+    Torque pA - pB - zero; Coulomb friction F0 + F1 x boom force and viscous damping in the joint.
+    """
+
+    def __init__(self, inner, options, timestep, plant) -> None:
+        self.inner, self.layer = inner, Actuation(inner, options, timestep)
+        self.dt, self.model, self.dof = float(timestep), plant.model, plant._planned_dof[0]
+        with open(options.slew_one) as f:
+            p = self.p = json.load(f)
+        self.flows = [np.array(p[k], float) for k in ("flow_left", "flow_right")]
+        self.n_shut, self.n_open = (int(round(p[k] / self.dt)) for k in ("shut_s", "open_s"))
+        self.alpha = 1.0 - np.exp(-self.dt / p["lag_s"])
+        self.table = psi.PSI_1116 if options.chain_psi == "1116" else None
+        limit = getattr(inner, "_tau_max", None)  # as C3's block 4
+        self.top = np.inf if limit is None else p["tank"] + limit[0]
+        self.model.dof_damping[self.dof] = p["damping"]
+        self.model.dof_solref[self.dof] = (2.0 * self.model.opt.timestep, 1.0)  # as Ring
+        self.model.dof_solimp[self.dof, :2] = 0.9999
+        self.reset()
+
+    def __getattr__(self, name):
+        return getattr(self.layer, name)
+
+    def sp(self, u) -> float:
+        """Slew setpoint; replays put the recorded one here."""
+        if u != self._last[0]:  # u is held over the control tick
+            self._last = (u, float(psi.psi("sw", u, table=self.table)))
+        return self._last[1]
+
+    def flow(self, sp) -> float:
+        x, y = self.flows[int(sp < 0.0)]
+        s = abs(sp)
+        return float(np.interp(s, x, y)) if s <= x[-1] else y[-1] * s / x[-1]
+
+    def reset(self, tau=None, u=None) -> None:
+        """At rest: chambers carry tau, the lower one at the tank's pressure; moving: valve steady."""
+        self.layer.reset(tau, u)
+        self._last = (0.0, 0.0)
+        v = 0.0 if u is None else float(np.asarray(u, float).reshape(len(AXES))[0])
+        x, y = self.flows[int(v < 0.0)]
+        sp = 0.0 if abs(v) < MOVING_V else float(np.copysign(np.interp(abs(v), y[1:], x[1:]), v))
+        self.history, self.head = np.full(self.n_shut + 1, sp), 0
+        self.side, self.since, self.q_in = np.sign(sp), self.n_open, self.flow(sp) if sp else 0.0
+        p = (0.0 if tau is None else float(np.asarray(tau, float).reshape(len(AXES))[0])) + self.p["zero"]
+        self.pressures(max(p, 0.0), max(-p, 0.0))
+
+    def pressures(self, a, b) -> None:
+        """Chambers over the tank's pressure, N m, and the friction they work against."""
+        self.pa, self.pb = self.p["tank"] + a, self.p["tank"] + b
+        self.out()
+
+    def out(self) -> float:
+        tau = self.pa - self.pb - self.p["zero"]
+        f0, f1 = self.p["friction"]
+        self.inner.tau[0] = tau
+        self.model.dof_frictionloss[self.dof] = f0 + f1 * max(0.0, self.inner.tau[HA])
+        return tau
+
+    def chambers_bar(self):
+        return self.pa / NM_BAR, self.pb / NM_BAR, self.side * self.q_in
+
+    def valve(self, sp):
+        """Setpoint the spool stands at, 0 shut."""
+        self.head = (self.head + 1) % len(self.history)
+        self.history[self.head] = sp
+        d = self.history[(self.head + 1) % len(self.history)]
+        side = np.sign(d)
+        self.since = self.since + 1 if side == self.side else 0
+        self.side = side
+        return d if self.since >= self.n_open else 0.0
+
+    def chambers(self, sp, dq) -> None:
+        p, k = self.p, self.p["chamber_stiffness"]
+        d = self.valve(sp)
+        if d == 0.0:
+            self.q_in = 0.0
+        else:
+            self.q_in += self.alpha * (self.flow(d) - self.q_in)
+            left = np.exp(-k * p["outlet"] * max(1.0, abs(d) / p["outlet_wide"]) * self.dt)
+            if d > 0.0:
+                self.pa, self.pb = self.pa + k * self.q_in * self.dt, p["tank"] + left * (self.pb - p["tank"])
+            else:
+                self.pa, self.pb = p["tank"] + left * (self.pa - p["tank"]), self.pb + k * self.q_in * self.dt
+        x = k * dq * self.dt
+        self.pa = min(self.top, max(p["tank"], self.pa - x))
+        self.pb = min(self.top, max(p["tank"], self.pb + x))
+
+    def command(self, u) -> np.ndarray:
+        return self.layer.command(u)
+
+    def step(self, u, dq) -> np.ndarray:
+        self.inner.step(self.layer.command(u), dq)
+        self.chambers(self.sp(float(u[0])), float(dq[0]))
+        self.out()
+        return self.inner.tau.copy()

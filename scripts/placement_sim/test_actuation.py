@@ -1,4 +1,5 @@
 import argparse
+import os
 
 import numpy as np
 import pytest
@@ -31,7 +32,7 @@ class C3:  # stub: delivers the command it gets
     _k = np.full(5, 100.0)
 
     def reset(self, tau, u):
-        pass
+        self.tau = np.zeros(5) if tau is None else np.array(tau, float)
 
     def step(self, u, dq):
         return u
@@ -96,3 +97,32 @@ def test_valve_hold_stiffens_only_shut_axes_and_keeps_the_force():
     assert list(seen[:, 0]) == [800.0] * 13 + [100.0] * 15 + [800.0] * 5  # chain dead time 0.10 s at 0.01 s
     assert list(seen[:, 2]) == [300.0] * 9 + [100.0] * 15 + [300.0] * 9  # arm 0.06 s
     assert (seen[:, 1] == 100.0).all() and (hold.inner._k == 100.0).all()
+
+
+def test_slew_one_valve_driver_chambers_and_friction():
+    model = argparse.Namespace(dof_solref=np.zeros((3, 2)), dof_solimp=np.zeros((3, 5)), dof_damping=np.zeros(3),
+                               dof_frictionloss=np.zeros(3), opt=argparse.Namespace(timestep=5e-4))
+    plant = argparse.Namespace(model=model, _planned_dof=np.array([2, 0, 1]))
+    a = built("--slew-one", os.path.join(os.path.dirname(__file__), "slew_one_1118.json"), plant=plant)
+    p, still = a.p, np.zeros(5)
+    a.reset(tau=np.array([-2000.0, 5e4, 0, 0, 0]))
+    assert a.inner.tau[0] == pytest.approx(-2000.0) and a.pa == p["tank"]  # holds what it is given
+    assert model.dof_frictionloss[2] == pytest.approx(p["friction"][0] + 5e4 * p["friction"][1])
+    push = np.array([1e-9, 5e4, 0, 0, 0])
+    b0 = a.pb
+    for u in [push] * 9 + [still] * 40:  # 90 ms: the valve does not open
+        a.step(u, still)
+    assert (a.pa, a.pb) == (p["tank"], b0)
+    for _ in range(22):  # shut 0.12 s + side kept 0.10 s
+        a.step(push, still)
+    assert a.pb == b0
+    for _ in range(100):  # far chamber drains to the tank, near one fills
+        a.step(push, still)
+    assert a.pb - p["tank"] < 0.1 * (b0 - p["tank"])
+    assert a.pa - p["tank"] == pytest.approx(p["chamber_stiffness"] * p["flow_left"][1][1] * 0.905, rel=0.02)
+    pa = a.pa
+    for _ in range(20):  # shut: trapped, the column's turn compresses it
+        a.step(still, still)
+    pa, pb = a.pa, a.pb
+    a.step(still, np.array([-1e-3, 0, 0, 0, 0]))
+    assert a.pa - pa == pytest.approx(p["chamber_stiffness"] * 1e-5) and a.pb == max(p["tank"], pb - p["chamber_stiffness"] * 1e-5)

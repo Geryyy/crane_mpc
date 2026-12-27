@@ -666,6 +666,7 @@ class World:
                 self.load,
                 u,
                 *([] if self.springs is None else self.springs.angles),
+                *([] if getattr(self.options, "slew_one", None) is None else chain.actuator.chambers_bar()),
             ]
         )
         if self.watch is not None:
@@ -707,6 +708,7 @@ LOG = {
     "load": 33,
     "u": slice(34, 39),  # JTC output, before Psi
     "springs": slice(39, 43),  # --elastic-joints: base, boom, tele, slew, rad
+    "slew_one": slice(43, 46),  # --slew-one: chambers A, B, bar; inlet flow with sign, rad/s
 }
 
 
