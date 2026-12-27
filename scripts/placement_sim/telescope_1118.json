@@ -1,0 +1,41 @@
+{
+ "source": "18 Nov, records/.../measured_base/tele_store/lost_motion2.py: speed over command under way at actuation.MAP_SPEED, travel at 33 and 23 reversals; checked by check_c/",
+ "positive": [
+  3.8,
+  2.53,
+  2.33,
+  1.41,
+  1.13,
+  1.03,
+  0.93,
+  0.92,
+  0.94,
+  0.94,
+  0.94
+ ],
+ "negative": [
+  1.55,
+  1.61,
+  1.65,
+  1.46,
+  1.18,
+  1.02,
+  0.97,
+  1.01,
+  1.03,
+  1.03,
+  1.03
+ ],
+ "pull_in_m": 0.0135,
+ "push_out_m": 0.004,
+ "interval": {
+  "pull_in_m": [
+   0.011,
+   0.016
+  ],
+  "push_out_m": [
+   0.0,
+   0.006
+  ]
+ }
+}

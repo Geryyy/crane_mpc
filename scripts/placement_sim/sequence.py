@@ -66,6 +66,7 @@ def release_seq(options):
 
 class Sequence:
     in_hand = left = None  # last offset read in the jaws; pose believed when they opened
+    reads_high = 0.0  # m, --tree-heights without --detector
 
     def __init__(self, world, moves, options, rng=None):
         self.w, self.mv, self.o, self.rng = world, moves, options, rng
@@ -73,6 +74,8 @@ class Sequence:
         self.within = getattr(options, "in_air_exit", WITHIN)
         self.crane = getattr(options, "crane_settings", False)
         self.statics = getattr(options, "statics", None)
+        heights = getattr(options, "tree_heights", None)
+        self.reads_high = heights["reading_high_m"] if heights and not getattr(options, "detector", None) else 0.0
         self.told_error = stream(options.seed, f"told {options.plan}") if self.statics else None
         self.tol = 0.05  # rad (m), ex_goal_tolerance; lifts 0.20, entry 0.02
         self.sd_fine = self.sd * (FINE_PACE.get(options.plan, 1.0) if self.crane else 1.0)
@@ -197,6 +200,7 @@ class Sequence:
                 m = w.perception.measure_block(w, block, cs, self.o.mount)
                 if self.statics and m is not None:
                     m = w.to_truck(m)
+                    m[2] += self.reads_high
                     if block == w.carried and not ground:
                         m[2] += self.statics["in_jaw_lidar_height_error_m"]
             if self.o.measure == "relative" and not ground and m is not None:

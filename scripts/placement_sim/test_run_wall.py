@@ -98,7 +98,7 @@ def test_in_hand_offset_moves_block_and_mass_and_replaces_the_bias(tmp_path):
 def test_measured_depth_replaces_the_draw():
     slots = ["c0_b0", "c1_b0"]
     statics = json.loads((Path(run_wall.__file__).parent / "statics_1118.json").read_text())
-    o = argparse.Namespace(statics=statics, seed=1, plan="wall_2_1_store", grasp_depth=None)
+    o = argparse.Namespace(statics=statics, seed=1, plan="wall_2_1_store", grasp_depth=None, tree_heights=None)
     drawn = run_wall.hangs(o, slots)
     o.grasp_depth = {"c0_b0": -0.0185}
     depth = run_wall.hangs(o, slots)

@@ -1,0 +1,19 @@
+{
+ "source": "18 Nov, records/.../measured_base/check_c/ set 5: six first blocks, ground points of three walls (world x, y), detector less own fit of 11 blocks",
+ "first_rest_m": 0.01,
+ "yard_slope": [
+  -0.011,
+  0.0215
+ ],
+ "reading_high_m": 0.0086,
+ "interval": {
+  "first_rest_m": [
+   0.006,
+   0.013
+  ],
+  "reading_high_m": [
+   0.0078,
+   0.0098
+  ]
+ }
+}

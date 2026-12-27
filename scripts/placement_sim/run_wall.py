@@ -310,11 +310,11 @@ def arguments(argv):
     )
     parser.add_argument(
         "--tree-heights",
-        type=float,
-        metavar="M",
-        help="target heights as the 18 Nov tree has them: first block's M (m) under where it comes to rest "
-        "(ground fit; crane 0.018), later ones copied from their reference block in the level frame, "
-        "while the ground lies along the rolled truck",
+        type=Path,
+        metavar="JSON",
+        help="heights as on 18 Nov (heights_1118.json): first block's target under where it comes to rest, later "
+        "ones copied level over a sloping yard; detector reads high, so blocks hang and rest that much lower than "
+        "--statics, fitted on its readings, has them; added to every reading unless --detector does it itself",
     )
     parser.add_argument(
         "--grasp-depth",
@@ -368,6 +368,11 @@ def arguments(argv):
             raise SystemExit("--statics: lidar_frame truck and spring scales 1 only")
     if options.lidar_height_once and (options.statics is None or options.mount != "column"):
         raise SystemExit("--lidar-height-once: needs --statics, column lidar")
+    if options.tree_heights is not None:
+        if options.statics is None:
+            raise SystemExit("--tree-heights: needs --statics")
+        options.tree_heights = json.loads(options.tree_heights.read_text())
+        options.tree_heights["yard_slope"] = np.array(options.tree_heights["yard_slope"])
     if options.grasp_depth is not None:
         if options.statics is None:
             raise SystemExit("--grasp-depth: needs --statics")
@@ -435,6 +440,8 @@ def hangs(options, slots):
     drawn = rng.normal(0.0, s["HANG_sd_m"], len(slots))
     if options.grasp_depth is not None:  # a slot without a value keeps the draw
         drawn = np.array([options.grasp_depth.get(k, d) for k, d in zip(slots, drawn)])
+    if options.tree_heights is not None:
+        depth = depth + options.tree_heights["reading_high_m"]
     return depth + drawn + s["SLIP_Z_m"]
 
 
@@ -525,9 +532,10 @@ def main(argv=None) -> int:
         previous = previous_next
         if options.tree_heights is not None:
             if "absolute_position" in item:
-                T_w[2] -= options.tree_heights
-            else:  # level frame: the ground rises by -truck_roll per m of world y
-                T_w[2] += options.truck_roll * (T_w[1] - placed[item["relative_to_world_model"]][1][1])
+                T_w[2] -= options.tree_heights["first_rest_m"]
+            else:
+                T_w[2] -= options.tree_heights["yard_slope"] @ (
+                    T_w[:2] - placed[item["relative_to_world_model"]][1][:2])
         T, A = W.to_k0(T_w), approach_k0(A_w, T_w, options.day)
         yaw = W.wrap(yaw_w + np.pi)
         shift = (

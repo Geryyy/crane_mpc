@@ -1,4 +1,5 @@
 import argparse
+import json
 import os
 
 import numpy as np
@@ -128,12 +129,14 @@ def test_slew_one_valve_driver_chambers_and_friction():
     assert a.pa - pa == pytest.approx(p["chamber_stiffness"] * 1e-5) and a.pb == max(p["tank"], pb - p["chamber_stiffness"] * 1e-5)
 
 
-def test_telescope_lost_motion_taken_up_at_each_reversal():
-    plant = built("--act-stick", "--act-axes", "sa", "--telescope-lost-motion", "0.005", "--dead-time", "0")
+def test_telescope_lost_motion_taken_up_at_each_reversal(tmp_path):
+    file = tmp_path / "t.json"
+    file.write_text(json.dumps(dict(positive=[1.0] * 11, negative=[2.0] * 11, pull_in_m=0.006, push_out_m=0.002)))
+    plant = built("--act-map", "--act-stick", "--act-axes", "sa", "--telescope-lost-motion", str(file), "--dead-time", "0")
     go = lambda v, n: sum(plant.step(np.array([0, 0, 0, v, 0]), None)[3] for _ in range(n)) * 0.01  # noqa: E731
     go(0.01, 100)
     assert go(0.01, 50) == pytest.approx(0.005)
     assert go(0.0, 100) == 0.0  # kept while it stands
-    assert go(-0.01, 50) == pytest.approx(0.0, abs=1e-12)
-    assert go(-0.0002, 100) == pytest.approx(-0.0002)  # no smallest speed
-    assert go(0.01, 100) == pytest.approx(0.005)
+    assert go(-0.01, 30) == pytest.approx(0.0, abs=1e-12)  # 2 x 3 mm taken up
+    assert go(-0.0002, 100) == pytest.approx(-0.0004)  # no smallest speed
+    assert go(0.01, 100) == pytest.approx(0.008)
