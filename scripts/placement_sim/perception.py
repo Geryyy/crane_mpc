@@ -233,6 +233,48 @@ def _occluder(world, block_id):
     return _field(blocks[block_id], "occluder", None)
 
 
+class AngleMap:
+    """--lidar-map: the crane's measured map, reported point -> true point (sensor frame), knots over
+    epsilon (h) and alpha (v). `draw`: one of the map's own redraws, with the slew scale fitted beside it."""
+
+    def __init__(self, path, draw=None):
+        z = np.load(path)
+        own = "" if draw is None else "_draws"
+        pick = (lambda x: x) if draw is None else (lambda x: x[draw % len(x)])
+        self.h, self.v = z["h"], z["v"]
+        self.table = np.stack([pick(z[k + own]) for k in ("dh", "dv", "dr")], -1).astype(float)
+        self.encoder_scale = float(pick(z["encoder_scale" + own]))
+        self.residual = float(z["residual_rad"])  # smooth distortion left over
+
+    def look(self, eps, alpha):
+        """dh, dv (rad), dr (m) at a reported direction; outside the map its nearest value."""
+        out, i, a = 0.0, [], []
+        for x, k in ((eps, self.h), (alpha, self.v)):
+            j = np.clip(np.searchsorted(k, x) - 1, 0, len(k) - 2)
+            i.append(j)
+            a.append(np.clip((x - k[j]) / (k[j + 1] - k[j]), 0.0, 1.0))
+        for m in (0, 1):
+            for n in (0, 1):
+                w = (a[0] if m else 1 - a[0]) * (a[1] if n else 1 - a[1])
+                out = out + w[:, None] * self.table[i[0] + m, i[1] + n]
+        return out.T
+
+    def true(self, points):
+        alpha, eps = _angles(points)
+        dh, dv, dr = self.look(eps, alpha)
+        return (np.linalg.norm(points, axis=1) + dr)[:, None] * _directions(alpha + dv, eps + dh)
+
+    def reported(self, points):
+        """Inverse of `true`, by iteration (the map bends by under 0.1 rad/rad)."""
+        alpha, eps = _angles(points)
+        a, e = alpha, eps
+        for _ in range(12):
+            dh, dv, dr = self.look(e, a)
+            a, e = alpha - dv, eps - dh
+        dh, dv, dr = self.look(e, a)
+        return (np.linalg.norm(points, axis=1) - dr)[:, None] * _directions(a, e)
+
+
 def _corners(pose, size):
     signs = np.array(
         [[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float
@@ -429,7 +471,8 @@ class Perception:
     """One calibration instance: the mount errors are drawn once, the scan noise per call."""
 
     detector = None  # detector.Detector: replaces box fit, row split and sampling error
-    encoder_step = None  # --encoder-step: rad, left less right, encoder behind the column; None: BACKLASH ahead
+    map = None  # --lidar-map: AngleMap, in place of the angle scale; distortion: its residual
+    encoder_step = None  # --encoder-step: rad, left less right, encoder behind; None: BACKLASH ahead
     height = None  # --lidar-height-once: (slope, offset) over reach, taken off every height
 
     def __init__(self, scales=None, seed=None, column_offset=COLUMN_OFFSET, set_s=False):
@@ -462,7 +505,8 @@ class Perception:
         """Return the true and the believed sensor pose in world."""
         q = np.asarray(_field(crane_state, "q"), float)
         believed = np.array(_field(crane_state, "q_believed", q), float)
-        believed[0] /= 1 + self._scale("encoder_scale") * ENCODER_SCALE
+        k = ENCODER_SCALE if self.map is None else self.map.encoder_scale
+        believed[0] /= 1 + self._scale("encoder_scale") * k
         direction = _field(crane_state, "slew_direction", None)
         if direction is None:
             direction = self.rng.choice((-1.0, 1.0))
@@ -520,7 +564,8 @@ class Perception:
             request, out = _field(crane_state, "request"), {}
             for bid in block_ids:
                 points = self._returns(world, blocks, bid, true_sensor, request["mode"])
-                points = _angle_scale(points, self._scale("angle_scale"))
+                if self.map is None:
+                    points = _angle_scale(points, self._scale("angle_scale"))
                 out[bid] = self.detector(
                     _apply(believed_sensor, points), believed_sensor[:3, 3], request)
             return out
@@ -546,7 +591,9 @@ class Perception:
                 continue
             pose, size = blocks[bid]
             corners = _apply(to_sensor, _corners(estimates[bid], size))
-            if self._scale("angle_scale"):
+            if self.map is not None:
+                corners = corners if cloud else self.map.reported(corners)
+            elif self._scale("angle_scale"):
                 corners = _angle_scale(corners, self._scale("angle_scale"))
             out[bid] = _pose_of(_apply(believed_sensor, corners), pose[3])
         return out
@@ -579,8 +626,13 @@ class Perception:
     def _distort(self, keep):
         """Beam directions the sensor fires for the pattern rays `keep` (sensor frame)."""
         scale = self._scale("distortion")
+        rays = pattern()[keep]
+        if self.map is not None:
+            rays = self.map.true(rays)
+            rays /= np.linalg.norm(rays, axis=1)[:, None]
+            scale *= self.map.residual / DISTORTION
         if not scale:
-            return pattern()[keep]
+            return rays
         if not hasattr(self, "_delta"):
             alpha, eps = _angles(pattern())
             waves, phases = self.distortion
@@ -589,10 +641,17 @@ class Perception:
                 amplitude * np.cos(np.c_[alpha, eps] @ waves[i].T + phases[i]).sum(1)
                 for i in range(2)
             ]
-        alpha, eps = _angles(pattern()[keep])
+        alpha, eps = _angles(rays)
         return _directions(
             alpha + scale * self._delta[0][keep], eps + scale * self._delta[1][keep]
         )
+
+    def _short(self, keep):
+        """Range the sensor reports short of the true one, per pattern ray (--lidar-map)."""
+        if self.map is None:
+            return 0.0
+        alpha, eps = _angles(pattern()[keep])
+        return self.map.look(eps, alpha)[2]
 
     def _sampling(self, block_id, local_centre):
         """Pattern-phase error of one block: a fresh draw per SAMPLING_CELL of its bearing."""
@@ -639,7 +698,8 @@ class Perception:
         points = (
             origin
             + dirs
-            * (ranges + self.rng.normal(0.0, noise * RANGE_NOISE, len(ranges)))[:, None]
+            * (ranges - self._short(keep)
+               + self.rng.normal(0.0, noise * RANGE_NOISE, len(ranges)))[:, None]
         )
         clouds = {b: points[hit == i] for i, b in enumerate(ids)}
         tops = {b: _top(c) for b, c in clouds.items() if len(c) >= MIN_TOP_POINTS}
@@ -715,7 +775,8 @@ class Perception:
                 clutter = table.place(pose, origin, jaws.rails, jaws.donor)
             ranges[near] = r
         ranges[np.isinf(ranges)] = np.nan
-        points = rays * (ranges + self.rng.normal(0.0, noise * RANGE_NOISE, len(rays)))[:, None]
+        short = self._short(slice(None))
+        points = rays * (ranges - short + self.rng.normal(0.0, noise * RANGE_NOISE, len(rays)))[:, None]
         if clutter is not None:
             local = (clutter - origin) @ rotation
             distance = np.linalg.norm(local, axis=1)
@@ -728,6 +789,8 @@ class Perception:
             ray, first = np.unique(ray[order], return_index=True)  # one return per ray
             i = order[first]
             points[ray] = local[i] - bend[ray] * distance[i, None]
+            if self.map is not None:
+                points[ray] -= rays[ray] * short[ray, None]
         return points[np.isfinite(points).all(1)]
 
     def height_line(self):
