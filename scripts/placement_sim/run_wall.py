@@ -296,6 +296,18 @@ def arguments(argv):
         "start, boom gain error and zero, tip zero, depth in the jaws by pickup reach, slip, lidar and height gate "
         "in the truck's frame, lidar height error in the jaws; needs --elastic elastic --elastic-joints",
     )
+    parser.add_argument(
+        "--feedback-noise",
+        type=Path,
+        metavar="JSON",
+        help="encoder and gyro noise, steps and refresh of the driven joints as the controller gets them, "
+        "through the hardware's filter (feedback_noise_1118.json); the plant is not touched",
+    )
+    parser.add_argument(
+        "--feedback-smooth",
+        action="store_true",
+        help="telescope read through the hardware's 0.35 s filter",
+    )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
@@ -333,6 +345,8 @@ def arguments(argv):
             raise SystemExit("--statics: 18 Nov plans only")
         if (s["lidar_frame"], s["K_BOOM_scale"], s["TELE_scale"]) != ("truck", 1.0, 1.0):
             raise SystemExit("--statics: lidar_frame truck and spring scales 1 only")
+    if options.feedback_noise is not None:
+        options.feedback_noise = json.loads(options.feedback_noise.read_text())
     if hasattr(modules[1], "configure"):
         scales = {k: float(v) for k, v in (x.split("=") for x in options.elastic_scale)}
         modules[1].configure(scales, *([options.statics] if options.statics else []))

@@ -28,6 +28,7 @@ from crane_model.mujoco_plant import TOOL_INDEX  # noqa: E402
 from crane_model.symbolic import PAYLOAD_MOUNT_LINK  # noqa: E402
 from crane_model.viewing import TCP_BODY  # noqa: E402
 from crane_mpc.horizon import _jtc_cubic  # noqa: E402
+from feedback import Feedback  # noqa: E402
 from harness import PASSIVE, PLANNED  # noqa: E402
 from wire_chain import carry_payload  # noqa: E402
 
@@ -236,6 +237,10 @@ class World:
         self.play = BoomPlay(play) if play else None
         if st := getattr(options, "statics", None):
             self.play = BoomPlay(st["boom_play_rad"], st["boom_play_share"], st["boom_play_start_rad"])
+        noise, smooth = getattr(options, "feedback_noise", None), getattr(options, "feedback_smooth", False)
+        self.sensed = None
+        if noise is not None or smooth:
+            self.sensed = Feedback(noise, actuation.stream(options.seed, f"feedback {options.plan}"), smooth)
         name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
         self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
         self.tcp = name(mj.mjtObj.mjOBJ_BODY, TCP_BODY)
@@ -480,6 +485,9 @@ class World:
         if getattr(self.options, "boom_i", None) is not None:
             self.chain.loop._i[1] = self.options.boom_i  # crane 16/18 Nov: 0.05, yaml 0.1
         self.chain.actuator.reset(tau=p.h_eff)
+        if self.sensed is not None:  # filter settled at the new pose
+            self.sensed.start = True
+            self._sense()
         self.track, self.jtc_on = Track.hold(self.t, self.feedback()[0]), True
         self._elastic()
 
@@ -546,13 +554,23 @@ class World:
         q[4] += self.tip_offset
         if self.play is not None:
             q[1] -= self.play.dq
+        if self.sensed is not None:
+            q[PLANNED] += self.sensed.dq
         return q
+
+    def _sense(self):
+        if self.sensed is not None:
+            q = self.plant.q[PLANNED]
+            q[1] = q[1] if self.play is None else self.play.encoder
+            self.sensed.update(q, self.plant.dq[PLANNED])
 
     def feedback(self):
         """Planned joints and rates as the JTC reads them."""
         q, dq = self.plant.q[PLANNED], self.plant.dq[PLANNED]
         if self.play is not None:
             q[1], dq[1] = q[1] - self.play.dq, dq[1] - self.play.dv
+        if self.sensed is not None:
+            q, dq = q + self.sensed.dq, dq + self.sensed.dv
         return q, dq
 
     def fk_tcp(self):
@@ -650,6 +668,8 @@ class World:
             self._elastic()
         if self.play is not None:
             self.play.update(p.q[1])
+        self._sense()
+        if self.play is not None:
             self._believe()
         tcp, R = self.fk_tcp()
         pose = self.block_pose(self.carried) if self.carried else np.full(4, np.nan)
