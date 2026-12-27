@@ -60,6 +60,8 @@ delayed slew setpoint is 0; C3's slew force restarts from the plant's hold force
 law, so the force carries over at both ends.
 `--slew-one FILE`: the slew as one model in place of its chain and C3 (`--act-chain` tables, lost
 motion, hysteresis, creep, step flow, `--hold-k-scale` have no effect on it); class SlewOne.
+`--telescope-lost-motion W`: the telescope stands while a reversed command first takes up W (m) of
+delivered travel, both ways, kept while it stands; in place of its one-sided breakaway and release.
 `--act-descent`: boom lowering with a block in the jaws (`observe_load`, run_wall only) in place of
 the load-blind map row, and a boom lag; `descent`, attribution/descent. The in-air law holds while
 the block lands: the field's landing rate is a closed-loop reading the rigid contact here stalls on.
@@ -73,7 +75,7 @@ import numpy as np
 import psi
 
 AXES = ("sw", "ha", "ka", "sa", "ro")
-HA = 1
+HA, TELE = 1, 3
 #: |u| rad/s (m/s telescope) at the static-map bin centres
 MAP_SPEED = (0.0035, 0.0075, 0.0125, 0.02, 0.0325, 0.05, 0.075, 0.11, 0.165, 0.25, 0.65)
 DEFAULTS = {
@@ -205,6 +207,9 @@ def add_arguments(parser) -> None:
                        help="C3 k x S per axis while its valve is shut")
     group.add_argument("--slew-one", default=None, metavar="FILE",
                        help="json: slew by valve driver, two oil chambers, friction by boom force")
+    group.add_argument("--telescope-lost-motion", type=float, default=None, metavar="W",
+                       help="m the telescope's command takes up at a reversal, in place of its "
+                       "--act-stick; crane 18 Nov: 0.007")
     group.add_argument("--act-psi-key", action="store_true",
                        help="--act-map on the day's Psi: u -> Psi_1118^-1(Psi_day(u)) on sw, sa")
     group.add_argument("--boom-i", type=float, default=None, metavar="GAIN",
@@ -284,6 +289,9 @@ def chain_options(options):
 
 def wrap(actuator, options, timestep, plant=None):
     """`actuator` itself when every element is off, so the plant is bit-identical."""
+    if getattr(options, "telescope_lost_motion", None) is not None and not (
+            active(options) and (options.act_chain is None or not chain_axes(options)[TELE])):
+        raise SystemExit("--telescope-lost-motion needs the telescope on the --act-* layer")
     if getattr(options, "slew_one", None) is not None:
         if plant is None or getattr(options, "slew_ring", False) or any(
                 getattr(options, k, None) is not None for k in ("slew_hold", "valve_hold")):
@@ -357,6 +365,9 @@ class Actuation:
         stick = options.act_stick
         self.sticks = on & np.array([stick is not None and a in p["release"] for a in AXES])
         s = 0.0 if stick is None else stick
+        self.lost = getattr(options, "telescope_lost_motion", None)
+        if self.lost is not None:
+            self.sticks[TELE] = False
         self.th_pos = s * np.array([p["breakaway_positive"].get(a) or 0.0 for a in AXES])
         self.th_neg = s * np.array([p["breakaway_negative"].get(a) or 0.0 for a in AXES])
         self.release = np.array([p["release"].get(a, nan) for a in AXES])
@@ -387,6 +398,7 @@ class Actuation:
         self.integral = np.zeros(len(AXES))
         self._last = None
         self.shut = u0 == 0.0  # delayed command 0, per axis
+        self.taken = 0.5 * (self.lost or 0.0) * (1.0 + np.sign(u0[TELE]))  # 0 retracting .. lost extending
 
     def shape(self, u) -> np.ndarray:
         if not self.map_on:
@@ -424,6 +436,10 @@ class Actuation:
                     self.moving[i] = -1.0
                 else:
                     out[i] = 0.0
+        if self.lost is not None:
+            x = self.taken + u[TELE] * self.dt
+            self.taken = min(self.lost, max(0.0, x))
+            out[TELE] = (x - self.taken) / self.dt
         return out
 
     def command(self, u) -> np.ndarray:

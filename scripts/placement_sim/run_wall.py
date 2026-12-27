@@ -308,6 +308,14 @@ def arguments(argv):
         action="store_true",
         help="telescope read through the hardware's 0.35 s filter",
     )
+    parser.add_argument(
+        "--tree-heights",
+        type=float,
+        metavar="M",
+        help="target heights as the 18 Nov tree has them: first block's M (m) under where it comes to rest "
+        "(ground fit; crane 0.018), later ones copied from their reference block in the level frame, "
+        "while the ground lies along the rolled truck",
+    )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
@@ -491,6 +499,11 @@ def main(argv=None) -> int:
             }
         T_w, yaw_w, A_w, previous_next = targets(item, previous, placed)
         previous = previous_next
+        if options.tree_heights is not None:
+            if "absolute_position" in item:
+                T_w[2] -= options.tree_heights
+            else:  # level frame: the ground rises by -truck_roll per m of world y
+                T_w[2] += options.truck_roll * (T_w[1] - placed[item["relative_to_world_model"]][1][1])
         T, A = W.to_k0(T_w), approach_k0(A_w, T_w, options.day)
         yaw = W.wrap(yaw_w + np.pi)
         shift = (
