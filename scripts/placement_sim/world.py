@@ -260,6 +260,7 @@ class World:
         levers = getattr(options, "lever", None) or ()
         self.true_boom = "boom-true" in levers or "boom-imu" in levers
         self.imu = BoomImu(actuation.stream(options.seed, f"imu {options.plan}")) if "boom-imu" in levers else None
+        self.slew_shut = False  # --lever slew-shut, during the stroke
         self.rail = None  # --lever slew-ideal while it acts: slew angle the column is held at
         name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
         self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
@@ -705,6 +706,8 @@ class World:
             )
         else:
             u = np.zeros(len(PLANNED))
+        if self.slew_shut:
+            u[0] = 0.0
         if getattr(self.options, "act_descent", False):
             chain.actuator.observe_load(self.load / self.payload if self.payload else None)
         if self.springs is not None:

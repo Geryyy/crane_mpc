@@ -278,8 +278,6 @@ class Sequence:
         state = self.execute(traj, LoadOff(self.T[2], max_above=-1.0, floor=10.0))
         if state is None:
             self.settle(0.05, 2.7)
-            if "slew-trim-air" in self.levers and z > self.T[2] + 0.5:
-                self.trim_slew()
         return state
 
     def trim_slew(self):
@@ -507,7 +505,7 @@ class Sequence:
             return s
         ev["steps"].append({"t0": t0, "t": self.w.t, "cmd": T[:2] + off, "meas": None})
         self.dz = T[:2] + off
-        trim = "slew-trim" in self.levers or "slew-trim-air" in self.levers
+        trim = "slew-trim" in self.levers
         if np.hypot(*(A - T[:2])) < 0.01:  # course start or bridge: no face to hold
             if trim:
                 self.trim_slew()
@@ -561,7 +559,9 @@ class Sequence:
         self.cmds.append((self.w.t, self.dz.copy()))
         self.ev["t_stroke"] = self.w.t
         watch = LoadOff(T[2], max_above=0.10, floor=0.25)
+        self.w.slew_shut = "slew-shut" in self.levers
         state = self.execute(traj, watch, linger=10.0)
+        self.w.slew_shut = False
         if getattr(self.o, "gate_as_field", None) is not None:
             self.ev["gate"].append(f"{state or 'timeout'} {1e3 * watch.lowest:.0f}")
         if state in ("landed", "early"):

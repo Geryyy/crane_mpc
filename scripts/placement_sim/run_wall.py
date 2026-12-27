@@ -69,7 +69,7 @@ def approach_k0(A_w, T_w, day):
     return A + TILT_1116 * (APPROACH_Z - T_w[2]) if day == "1116" else A
 
 
-LEVERS = ("slew-ideal", "boom-true", "reading-exact", "slew-trim", "slew-trim-air", "boom-imu")
+LEVERS = ("slew-ideal", "boom-true", "reading-exact", "slew-trim", "slew-shut", "boom-imu")
 
 
 def arguments(argv):
@@ -347,7 +347,7 @@ def arguments(argv):
         help="study of what an error is worth. Ideal: slew-ideal (column on its reference from the first in-air "
         "descent to first contact), boom-true (software has the boom's true pitch for its encoder), reading-exact "
         "(lidar reads the true block). Real: slew-trim (slew brought within 1 mrad of its goal before the stroke), "
-        "slew-trim-air (also before every in-air reading), boom-imu (boom-true with the link IMUs' error)",
+        "slew-shut (no slew command in the stroke), boom-imu (boom-true with the link IMUs' error)",
     )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
