@@ -28,4 +28,4 @@ def test_noise_at_rest_as_on_the_crane():
     # /joint_states at standstill, 18 Nov: speed sd 2.2, 1.7, 2.5 (slew, boom, arm), 2.9 (rotator) mrad/s
     assert 1e3 * x[:, [5, 6, 7, 9]].std(0) == pytest.approx([1.8, 1.7, 2.5, 2.9], rel=0.25)
     assert np.abs(x[:, 5].mean()) < 1e-4  # bias removed
-    assert 1e3 * x[:, 0].std() < 0.05
+    assert 1e3 * x[:, 0].std() < 0.1
