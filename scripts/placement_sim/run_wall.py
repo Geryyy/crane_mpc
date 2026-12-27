@@ -333,6 +333,13 @@ def arguments(argv):
         "crane's lidar as truth and holds that day's already",
     )
     parser.add_argument(
+        "--encoder-step",
+        type=float,
+        metavar="RAD",
+        help="slew encoder behind the column by this between left and right moves (18 Nov 0.62e-3); "
+        "off: 0.75e-3 ahead each way",
+    )
+    parser.add_argument(
         "--gate-as-field",
         type=Path,
         metavar="JSON",
@@ -511,6 +518,7 @@ def main(argv=None) -> int:
         lidar = perception.configure(scales or None, rng["perception"], **extra)
         if options.lidar_height_once:
             lidar.height = lidar.height_line()
+        lidar.encoder_step = options.encoder_step
         if options.detector:
             from detector import Detector
 
