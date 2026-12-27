@@ -807,8 +807,6 @@ class SlewOne:
         limit = getattr(inner, "_tau_max", None)  # as C3's block 4
         self.top = np.inf if limit is None else p["tank"] + limit[0]
         self.model.dof_damping[self.dof] = p["damping"]
-        if "inertia" in p:  # kg m2 the slew feels beyond the description
-            self.model.dof_armature[self.dof] = p["inertia"]
         self.model.dof_solref[self.dof] = (2.0 * self.model.opt.timestep, 1.0)  # as Ring
         self.model.dof_solimp[self.dof, :2] = 0.9999
         self.reset()
