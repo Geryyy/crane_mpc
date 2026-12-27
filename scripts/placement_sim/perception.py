@@ -16,7 +16,8 @@ riding on that block (the gripper on the block in the jaws) that stops rays.
 crane_state (attributes or keys): `q` (8 canonical; the rigid plant). Optional: `q_believed`
 (encoder read; absent: q), `slew_direction` (+1/-1 last slew, 0 settled; absent: random sign),
 `payload_kg` (absent: 0), `tip_pose_true` (4x4 K5 in world; absent: FK of q bent by fk_chain),
-`priors` ({id: believed FK pose (x, y, z, yaw)} of the block in the jaws; see _box_fit).
+`priors` ({id: believed FK pose (x, y, z, yaw)} of the block in the jaws; see _box_fit),
+`request` (what the deployed detector is told, see detector.Detector; needed with `detector`).
 encoder_scale and direction are added to q_believed's slew here, fk_chain bends the true chain
 (tip mount): turn them off if the caller already models them.
 Sources: Perception(scales={name: factor}); 0 turns one off, all off returns the truth.
@@ -91,6 +92,7 @@ SEYOND = ((0.07678, -0.00181, -0.03714), (1.600809, 0.021887, -0.407292))
 TIP_BACK, TIP_UP = 0.35, 0.10  # m
 # run2 c0_b1 at load-off
 TIP_REFERENCE_Q = (0.018, 0.697, 0.213, 0.869, 0.681, 1.574, 5.484, 0.188)
+GROUND_Z = -1.1407  # m, K0; crane_model.mujoco_plant.GROUND_Z
 PATTERN = Path("sensor_simulation/seyond_simulation/scan_mode/robin_w.csv")
 
 
@@ -142,6 +144,14 @@ def pattern() -> np.ndarray:
     data = np.loadtxt(path, delimiter=",", skiprows=1, usecols=(1, 2))
     az, el = np.radians(data[:, 0]), np.pi / 2 - np.radians(data[:, 1])
     return np.stack([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)], -1)
+
+
+@lru_cache(maxsize=1)
+def _block_body():
+    """The block with its studs as the scan of the deployed detector meets it."""
+    import detector
+
+    return Occluder(detector.block_mesh())
 
 
 @lru_cache(maxsize=1)
@@ -416,6 +426,8 @@ def _row_split(own, own_fit, merged, size):
 class Perception:
     """One calibration instance: the mount errors are drawn once, the scan noise per call."""
 
+    detector = None  # detector.Detector: replaces box fit, row split and sampling error
+
     def __init__(self, scales=None, seed=None, column_offset=COLUMN_OFFSET):
         unknown = set(scales or {}) - set(SOURCES)
         if unknown:
@@ -492,6 +504,14 @@ class Perception:
         """Estimated centre poses (x, y, z, yaw) of `block_ids` from one scan, None if unseen."""
         true_sensor, believed_sensor = self._sensor_poses(crane_state, mount)
         blocks = {bid: _block(world, bid) for bid in _ids(world)}
+        if self.detector is not None:
+            request, out = _field(crane_state, "request"), {}
+            for bid in block_ids:
+                points = self._returns(world, blocks, bid, true_sensor, request["mode"])
+                points = _angle_scale(points, self._scale("angle_scale"))
+                out[bid] = self.detector(
+                    _apply(believed_sensor, points), believed_sensor[:3, 3], request)
+            return out
         cloud = any(
             self._scale(s) for s in ("noise", "sampling", "distortion", "merge")
         ) or any(_occluder(world, b) is not None for b in blocks)
@@ -636,6 +656,67 @@ class Perception:
                 fit = fit + self._sampling(bid, local)
             out[bid] = fit
         return out
+
+    def _returns(self, world, blocks, block_id, true_sensor, mode):
+        """Every return of one scan, sensor frame: blocks with studs, ground, jaws. With the measured
+        clutter (block in the jaws) the jaws' meshes only shade within its reach of the block."""
+        import detector as D
+
+        origin, rotation = true_sensor[:3, 3], true_sensor[:3, :3]
+        noise, rays = self._scale("noise"), pattern()
+        fired = self._distort(slice(None))
+        bend = fired - rays
+        fired = fired + self.rng.normal(0.0, noise * ANGLE_NOISE, fired.shape)
+        fired /= np.linalg.norm(fired, axis=1)[:, None]
+        dirs = fired @ rotation.T
+
+        def cast(body, pose, radius):
+            towards = pose[:3] - origin
+            distance = np.linalg.norm(towards)
+            near = np.flatnonzero(dirs @ (towards / distance) > np.sqrt(
+                max(0.0, 1 - (radius / distance) ** 2)))
+            return near, body.ranges(origin, dirs[near], pose)
+
+        with np.errstate(divide="ignore"):
+            normal, offset = getattr(world, "ground", ((0.0, 0.0, 1.0), GROUND_Z))
+            ranges = (offset - np.dot(normal, origin)) / (dirs @ normal)
+        ranges[ranges <= 0.0] = np.inf
+        for pose, _ in blocks.values():
+            near, r = cast(_block_body(), pose, 0.65)
+            ranges[near] = np.minimum(ranges[near], r)
+        solid, clutter = ranges.copy(), None
+        for bid, (pose, _) in blocks.items():
+            jaws = _occluder(world, bid)
+            if jaws is None:
+                continue
+            near, r = cast(jaws, pose, 1.8)
+            hit = r < ranges[near]
+            near, r = near[hit], r[hit]
+            if bid == block_id and mode == "GRASPED" and self.detector.clutter is not None:
+                place = np.linalg.inv(D.level(pose))
+                at = _apply(place, origin + dirs[near] * r[:, None])
+                r = np.where(D.surface_distance(at) < D.CLUTTER_REACH, np.inf, r)
+                table = self.detector.clutter
+                if getattr(jaws, "donor", None) is None:  # one per grasp
+                    pick = zlib.crc32(f"{self.seed}/{bid}/clutter".encode()) % D.DONORS
+                    jaws.donor = table.candidates(pose, origin)[pick]
+                clutter = table.place(pose, origin, jaws.rails, jaws.donor)
+            ranges[near] = r
+        ranges[np.isinf(ranges)] = np.nan
+        points = rays * (ranges + self.rng.normal(0.0, noise * RANGE_NOISE, len(rays)))[:, None]
+        if clutter is not None:
+            local = (clutter - origin) @ rotation
+            distance = np.linalg.norm(local, axis=1)
+            from scipy.spatial import cKDTree
+
+            gap, ray = cKDTree(fired).query(local / distance[:, None])
+            keep = (gap < SAMPLING_CELL) & (distance < solid[ray] + 0.03)  # else behind something
+            order = np.argsort(distance)
+            order = order[keep[order]]
+            ray, first = np.unique(ray[order], return_index=True)  # one return per ray
+            i = order[first]
+            points[ray] = local[i] - bend[ray] * distance[i, None]
+        return points[np.isfinite(points).all(1)]
 
     def measure_block(self, world, block_id, crane_state, mount):
         """Estimated (x, y, z, yaw) of one block in world, through the believed slew/FK and the

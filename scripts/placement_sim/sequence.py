@@ -17,6 +17,7 @@ ends the wall (no retry from the transfer). K0 throughout; targets are block cen
 
 import numpy as np
 from actuation import stream
+from detector import level
 from moves import A2B_TCP_Z
 from world import GRIP_Z, LOG, PLANNED, LoadOff, wrap
 
@@ -64,6 +65,8 @@ def release_seq(options):
 
 
 class Sequence:
+    in_hand = left = None  # last offset read in the jaws; pose believed when they opened
+
     def __init__(self, world, moves, options, rng=None):
         self.w, self.mv, self.o, self.rng = world, moves, options, rng
         self.sd = options.slow_down
@@ -184,6 +187,8 @@ class Sequence:
                 cs["priors"][block] = np.r_[p + GRIP_Z * R[:, 2], np.arctan2(R[1, 0], R[0, 0])]
                 if self.statics:
                     cs["priors"][block] = w.to_truck(cs["priors"][block], back=True)
+            if getattr(self.o, "detector", None):
+                cs["request"] = self.request(block, ground, cs["priors"].get(block))
             m = d = None
             if ref is not None:
                 d = w.perception.measure_relative(w, block, ref[0], cs, self.o.mount)
@@ -206,6 +211,28 @@ class Sequence:
         if block == self.w.carried and not ground:
             out[:2] += radial(w.fk_tcp()[0][:2]).T @ self.bias
         return out
+
+    def request(self, block, ground, fk):
+        """What the tree tells the detector: the block's pose by the joints and the last offset read in the
+        jaws (before the first: FK), the tool's frames. `ground`: a block not yet taken."""
+        w = self.w
+        if self.in_hand is not None and block == w.carried:
+            believed = self.by_joints()
+        else:
+            believed = self.left if block != w.carried else None
+        if believed is not None and self.statics:
+            believed = w.to_truck(believed, back=True)
+        k8, rails = w.tool_frames()
+        mode = "PLACED" if block != w.carried else "BLOCK" if ground else "GRASPED"
+        return dict(prior=level(fk if believed is None else believed), mode=mode, k8=k8, rails=rails)
+
+    def leave(self):
+        self.left = None if self.in_hand is None else self.by_joints()
+
+    def by_joints(self):
+        """Block in the jaws, (x, y, z, yaw): TCP x the last offset read."""
+        p, R = self.w.fk_tcp()
+        return np.r_[p + R @ self.in_hand[0], self.in_hand[1] + np.arctan2(R[1, 0], R[0, 0])]
 
     def measure_in_hand(self, block, window):
         """SubTreeMeasureInHand: one scan gives the block in the TCP frame, the joints carry it."""
@@ -272,6 +299,7 @@ class Sequence:
         now = np.arctan2(R[1, 1], R[0, 1])  # phi_tool: jaw (TCP y) heading
         self.tool_yaw = now + wrap(yaw + np.pi / 2 - now, np.pi)  # OptimizeTargetAngle
         self.block, self.cmds = block, []
+        self.in_hand = self.left = None
         self.bias = (
             self.w.rng.normal(0.0, np.multiply(self.o.in_hand_bias, IN_HAND_SD))
             if np.any(self.o.in_hand_bias)
@@ -411,6 +439,8 @@ class Sequence:
         self.ev["g_pick"] = g
         if self.crane:  # s_log_8: the block in K8 as read here
             p, R = self.w.fk_tcp()
+            if getattr(self.o, "detector", None):
+                self.in_hand = R.T @ (meas[:3] - p), meas[3] - np.arctan2(R[1, 0], R[0, 0])
             self.told = R.T @ np.r_[radial(p[:2]).T @ g, meas[2] - p[2]] + self.w.tcp_in_k8
             if self.statics and "told_less_true_m" in self.statics:  # true load + the crane's error, radial / tangential
                 d = R.T @ np.r_[radial(p[:2]).T @ self.told_error.normal(*self.statics["told_less_true_m"]), 0.0]
@@ -518,10 +548,12 @@ class Sequence:
             self.w.controller(True)
             if ramp:  # --release-ramp: block free at free + A, its hold fades out by free + B
                 at("free", ramp[0])
+                self.leave()
                 self.w.release(self.o.release_shift, hold, fade=ramp[1] - ramp[0])
             at("free")
         self.ev["t_release"] = self.w.t
         if not ramp:
+            self.leave()
             self.w.release(self.o.release_shift, hold)
         if seq:
             at("end")

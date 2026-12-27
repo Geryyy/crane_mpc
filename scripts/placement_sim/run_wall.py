@@ -110,6 +110,24 @@ def arguments(argv):
         "--lidar-tf-nominal", action="store_true", help="column lidar on the 11-16 TF"
     )
     parser.add_argument(
+        "--detector",
+        type=Path,
+        metavar="DIR",
+        help="the crane's block detector reads the simulated scan: folder with its core (_core*.so) and "
+        "detector.yaml; needs --detector-clutter, --jaw-occlusion, --crane-settings",
+    )
+    parser.add_argument(
+        "--detector-clutter", type=Path, help="csv, returns measured at the jaws (detector.Clutter)"
+    )
+    parser.add_argument(
+        "--detector-set",
+        action="append",
+        default=[],
+        metavar="NAME=V",
+        help="a value of the detector other than in its yaml, e.g. refine_huber_scale=0.01, "
+        "filter.inner_clearance_m=0.08",
+    )
+    parser.add_argument(
         "--elastic-scale",
         action="append",
         default=[],
@@ -316,6 +334,12 @@ def arguments(argv):
         if not options.idle_off or seq is None or options.measure != "absolute":
             raise SystemExit("--crane-settings: needs --idle-off, --release-seq, --measure absolute")
         options.boom_i = 0.05
+    if options.detector is not None and not (
+        options.detector_clutter and options.jaw_occlusion and options.crane_settings
+        and options.mount == "column" and options.perception == "perception"
+    ):
+        raise SystemExit("--detector: needs --perception perception --mount column --detector-clutter "
+                         "--jaw-occlusion --crane-settings")
     if options.grasp_com is not None:
         options.grasp_com = json.loads(options.grasp_com.read_text())[options.plan]
     if options.in_hand_offset is not None:
@@ -398,7 +422,12 @@ def main(argv=None) -> int:
             k: float(v) for k, v in (s.split("=") for s in options.perception_scale)
         }
         extra = {"nominal_tf": True} if options.lidar_tf_nominal else {}
-        perception.configure(scales or None, rng["perception"], **extra)
+        lidar = perception.configure(scales or None, rng["perception"], **extra)
+        if options.detector:
+            from detector import Detector
+
+            settings = {k: json.loads(v) for k, v in (s.split("=") for s in options.detector_set)}
+            lidar.detector = Detector(options.detector, options.detector_clutter, settings)
     plan = yaml.safe_load(PLANS.read_text())["wall_plans"][options.plan]
     items = plan["sequence"]
     blocks = [plan["block_bindings"][it["id"]] for it in items]

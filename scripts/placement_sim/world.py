@@ -43,6 +43,7 @@ RECESS = (0.075, 0.06)  # half opening, depth m
 K0_IN_WORLD = np.array([-6.939, 0.350, 1.141])  # world_model.yaml; K0 = truck yawed pi
 BOOM = "theta2_boom_joint"
 JAWS = (TCP_BODY, "K10_left_rail", "K12_right_rail")  # PZS100 frame and rails, pzs100_description
+RAILS = ("K9", "K10_left_rail", "K11", "K12_right_rail")  # jaw arm, rail; left, right
 NAMES = canonical_joints()
 
 
@@ -340,7 +341,9 @@ class World:
         self.payload = self.load = MASS
         self._seed(q)
         if getattr(self.options, "jaw_occlusion", False):
-            self.occluder = self.perception.Occluder(self._jaws((0.0, c, -s, 0.0)))
+            quat = (0.0, c, -s, 0.0)
+            self.occluder = self.perception.Occluder(self._jaws(quat))
+            self.occluder.rails = self._in_hand([self.data.body(b).xpos for b in RAILS[1::2]], quat)
 
     def shift_in_jaws(self, d):
         """Move the carried block by d (K0 xy) in the jaws, as the mount stands now."""
@@ -353,18 +356,39 @@ class World:
         """The gripper's visual meshes (rails at the plant's q8) in the hand frame as gripped,
         hand at `quat` in the mount (no tilt: perception's box is level): they ride on the block,
         elastic offset and all."""
-        m, d, mj = self.model, self.data, self.mj
-        Rm, pm = d.xmat[self.mount].reshape(3, 3), d.xpos[self.mount]
-        Rh = np.empty(9)
-        mj.mju_quat2Mat(Rh, np.asarray(quat, float))
+        m, d = self.model, self.data
         parts = []
         for g in self.jaw_geoms:
             k = m.geom_dataid[g]
             v = m.mesh_vert[m.mesh_vertadr[k] : m.mesh_vertadr[k] + m.mesh_vertnum[k]]
             v = v @ d.geom_xmat[g].reshape(3, 3).T + d.geom_xpos[g]
             f = m.mesh_face[m.mesh_faceadr[k] : m.mesh_faceadr[k] + m.mesh_facenum[k]]
-            parts.append((((v - pm) @ Rm - self.hand_pos) @ Rh.reshape(3, 3), f))
+            parts.append((self._in_hand(v, quat), f))
         return parts
+
+    def _in_hand(self, points, quat):
+        """World points in the hand frame as gripped, hand at `quat` in the mount."""
+        Rm, Rh = self.data.xmat[self.mount].reshape(3, 3), np.empty(9)
+        self.mj.mju_quat2Mat(Rh, np.asarray(quat, float))
+        off = (np.asarray(points) - self.data.xpos[self.mount]) @ Rm - self.hand_pos
+        return off @ Rh.reshape(3, 3)
+
+    def tool_frames(self):
+        """K8 TCP and both jaws' (arm, rail) frames as the controller has them, 4x4 in the ground frame."""
+        def frame(body):
+            t = np.eye(4)
+            t[:3, :3], t[:3, 3] = self.data.xmat[body].reshape(3, 3), self.data.xpos[body]
+            return t
+
+        p, R = self.fk_tcp()
+        t = np.eye(4)
+        t[:3, :3], t[:3, 3] = R, p
+        if getattr(self.options, "statics", None):
+            t[:3, 3] = self.to_truck(p, back=True)
+            t[:3, :3] = np.array([self.to_truck(p + a, back=True) - t[:3, 3] for a in R.T]).T
+        shift = t @ np.linalg.inv(frame(self.tcp))
+        a, b, c, d = (shift @ frame(self.data.body(n).id) for n in RAILS)
+        return t, [(a, b), (c, d)]
 
     def _hold(self):
         """Wrench the clamped block puts on the crane: hand contacts plus the payload's weight.

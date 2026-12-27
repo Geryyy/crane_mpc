@@ -158,3 +158,45 @@ def test_random_sources_draw_independently():
     sources = ("perception", "shift", "yaw", "tilt", "bias", "creep")  # run_wall + actuation
     draws = np.array([actuation.stream(3, k).standard_normal(500) for k in sources])
     assert np.abs(np.corrcoef(draws)[np.triu_indices(len(sources), 1)]).max() < 0.2
+
+
+def donor_table(path, bearing=-20.0, near=((0.1, -0.36, 0.05),)):
+    rows = [f"d,run,{bearing},1,{x},{y},{z}" for x, y, z in near]
+    path.write_text("\n".join(["donor,recording,bearing_deg,near,dx,y,dz", *rows]) + "\n")
+    return path
+
+
+def test_clutter_sits_on_the_side_the_lidar_sees_and_mirrors(tmp_path):
+    D = pytest.importorskip("detector")
+    clutter = D.Clutter(donor_table(tmp_path / "c.csv"))
+    pose, rails = np.array([4.5, 0.0, 0.0, 0.0]), [(0.0, 0.27, -0.1), (0.02, -0.27, -0.1)]
+    for lidar, xy in (((3.5, -4.0, 2.0), (0.12, -0.36)), ((5.5, -4.0, 2.0), (-0.08, -0.36)),
+                      ((5.5, 4.0, 2.0), (-0.1, 0.36))):  # as recorded, other end, other side
+        at = clutter.place(pose, np.array(lidar), rails, "d")[0] - pose[:3]
+        assert at == pytest.approx((*xy, -0.05), abs=1e-9)
+
+
+class Echo:
+    """Stands in for the detector: keeps the returns."""
+
+    def __init__(self, clutter):
+        self.clutter = clutter
+
+    def __call__(self, points, origin, request):
+        self.points = points
+
+
+def test_the_detector_gets_clutter_only_round_a_block_in_the_jaws(tmp_path):
+    D = pytest.importorskip("detector")
+    pose = np.array([4.5, 0.0, 0.2, 0.0])
+    far = P.Occluder([box_mesh((-0.4, -0.3, 1.0), (0.4, 0.3, 1.1))])  # mesh out of the table's reach
+    far.rails = np.array([(0.0, 0.27, -0.1), (0.0, -0.27, -0.1)])
+    world = {"b": {"pose": pose, "size": SIZE, "occluder": far}}
+    for mode, extra in (("GRASPED", 1), ("BLOCK", 0)):
+        lidar = P.Perception(OFF, seed=0)
+        lidar.detector = Echo(D.Clutter(donor_table(tmp_path / "c.csv", near=((0.1, -0.40, 0.05),
+                                                                              (0.1, -0.40, 0.05)))))
+        lidar.scan(world, ["b"], dict(state(Q, 0), request={"mode": mode}), "column")
+        d = D.surface_distance(lidar.detector.points - pose[:3])
+        assert ((d > 0.05) & (d < 0.25)).sum() == extra  # two returns, one ray: one is left
+        assert ((np.abs(d) < 0.02).sum() > 200) and (d > 0.6).any()  # block, jaws' mesh or ground
