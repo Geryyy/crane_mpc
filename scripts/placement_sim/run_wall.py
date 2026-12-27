@@ -303,6 +303,8 @@ def arguments(argv):
             raise SystemExit("--statics: play, boom error and block position are measured; not with --boom-play, --elastic-scale, --pickup-shift motion | mixed")
         if options.mount != "column" or options.measure != "absolute":
             raise SystemExit("--statics: needs --mount column --measure absolute")  # perception's tip chain has its own boom error
+        if "told_less_true_m" in s and (options.pickup_shift or not options.crane_settings):
+            raise SystemExit("--statics: told_less_true_m needs --crane-settings and replaces --pickup-shift")
         if options.day != "1118" or options.plan not in s["pickup_reach_m"]:
             raise SystemExit("--statics: 18 Nov plans only")
         if (s["lidar_frame"], s["K_BOOM_scale"], s["TELE_scale"]) != ("truck", 1.0, 1.0):

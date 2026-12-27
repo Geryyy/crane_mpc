@@ -16,6 +16,7 @@ ends the wall (no retry from the transfer). K0 throughout; targets are block cen
 """
 
 import numpy as np
+from actuation import stream
 from moves import A2B_TCP_Z
 from world import GRIP_Z, LOG, PLANNED, LoadOff, wrap
 
@@ -69,6 +70,7 @@ class Sequence:
         self.within = getattr(options, "in_air_exit", WITHIN)
         self.crane = getattr(options, "crane_settings", False)
         self.statics = getattr(options, "statics", None)
+        self.told_error = stream(options.seed, f"told {options.plan}") if self.statics else None
         self.tol = 0.05  # rad (m), ex_goal_tolerance; lifts 0.20, entry 0.02
         self.sd_fine = self.sd * (FINE_PACE.get(options.plan, 1.0) if self.crane else 1.0)
 
@@ -410,6 +412,9 @@ class Sequence:
         if self.crane:  # s_log_8: the block in K8 as read here
             p, R = self.w.fk_tcp()
             self.told = R.T @ np.r_[radial(p[:2]).T @ g, meas[2] - p[2]] + self.w.tcp_in_k8
+            if self.statics and "told_less_true_m" in self.statics:  # true load + the crane's error, radial / tangential
+                d = R.T @ np.r_[radial(p[:2]).T @ self.told_error.normal(*self.statics["told_less_true_m"]), 0.0]
+                self.told[:2] = (self.w.model.body_ipos[self.w.mount] + d)[:2]
             self.told[:2] = np.clip(self.told[:2], -COM_CLAMP, COM_CLAMP)
         return g
 
