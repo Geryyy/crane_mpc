@@ -221,3 +221,13 @@ def test_height_line_takes_the_day_off_and_draws_nothing():
     read = p.measure_block({0: {"pose": pose, "size": np.array([0.9, 0.6, 0.6])}}, 0, cs, "column")
     assert abs(np.polyval(p.height, 5.7)) > 1e-3
     assert abs(read[2] - pose[2]) < 1e-3
+
+
+@pytest.mark.parametrize("step, left", [(None, P.BACKLASH), (0.62e-3, -0.31e-3)])
+def test_encoder_step_is_behind_the_last_move(step, left):
+    lidar = P.Perception(dict(OFF, direction=1.0), seed=0)
+    lidar.encoder_step = step
+    x, y, *_ = WORLD["target"]["pose"]
+    for d in (1.0, -1.0):
+        read = lidar.measure_block(WORLD, "target", state(direction=d), "column")
+        assert np.arctan2(read[1], read[0]) - np.arctan2(y, x) == pytest.approx(d * left, abs=1e-8)

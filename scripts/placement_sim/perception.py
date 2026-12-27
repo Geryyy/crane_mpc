@@ -429,6 +429,7 @@ class Perception:
     """One calibration instance: the mount errors are drawn once, the scan noise per call."""
 
     detector = None  # detector.Detector: replaces box fit, row split and sampling error
+    encoder_step = None  # --encoder-step: rad, left less right, encoder behind the column; None: BACKLASH ahead
     height = None  # --lidar-height-once: (slope, offset) over reach, taken off every height
 
     def __init__(self, scales=None, seed=None, column_offset=COLUMN_OFFSET, set_s=False):
@@ -465,7 +466,8 @@ class Perception:
         direction = _field(crane_state, "slew_direction", None)
         if direction is None:
             direction = self.rng.choice((-1.0, 1.0))
-        believed[0] += self._scale("direction") * BACKLASH * direction
+        step = BACKLASH if self.encoder_step is None else -0.5 * self.encoder_step
+        believed[0] += self._scale("direction") * step * direction
         from scipy.spatial.transform import Rotation
 
         offset, rotvec = (
