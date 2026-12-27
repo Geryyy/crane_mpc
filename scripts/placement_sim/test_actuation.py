@@ -53,6 +53,25 @@ def test_creep_rides_on_plain_c3():
     assert plant.step(lifting, None)[0] == 0.0005
 
 
+def test_telescope_lost_motion_taken_up_at_each_reversal(tmp_path):
+    file = tmp_path / "t.json"
+    file.write_text(json.dumps(dict(positive=[1.0] * 11, negative=[2.0] * 11, pull_in_m=0.006, push_out_m=0.002)))
+    plant = built("--act-map", "--act-stick", "--act-axes", "sa", "--telescope-lost-motion", str(file), "--dead-time", "0")
+    go = lambda v, n: sum(plant.step(np.array([0, 0, 0, v, 0]), None)[3] for _ in range(n)) * 0.01  # noqa: E731
+    go(0.01, 100)
+    assert go(0.01, 50) == pytest.approx(0.005)
+    assert go(0.0, 100) == 0.0  # kept while it stands
+    assert go(-0.01, 30) == pytest.approx(0.0, abs=1e-12)  # 2 x 3 mm taken up
+    assert go(-0.0002, 100) == pytest.approx(-0.0004)  # no smallest speed
+    assert go(0.01, 100) == pytest.approx(0.008)
+    file.write_text(json.dumps(dict(positive=[1.0] * 11, negative=[1.0] * 11, pull_in_m=1e-6, push_out_m=1e-6, valve=dict(shut_s=0.12, open_s=0.10))))
+    plant = built("--act-map", "--act-stick", "--act-axes", "sa", "--telescope-lost-motion", str(file), "--dead-time", "0")
+    step = lambda v, n: [plant.step(np.array([0, 0, 0, v, 0]), None)[3] for _ in range(n)]  # noqa: E731
+    assert np.flatnonzero(np.array(step(0.01, 40)) > 0)[0] == 22
+    back = np.array(step(-0.01, 8) + step(0.01, 40))  # 80 ms to the other side pass no oil, but shut the valve
+    assert (back >= 0).all() and (back[12:30] == 0).all() and (back[32:] > 0).all()
+
+
 def test_axes_off_the_layers_keep_c3_dead_time():
     plant = built("--act-chain", "--chain-axes", "sw")  # boom..rotator: no --act-* layer
     out = [plant.step(np.array([0, 0.01, 0, 0, 0]), None)[1] for _ in range(8)]
@@ -127,22 +146,3 @@ def test_slew_one_valve_driver_chambers_and_friction():
     pa, pb = a.pa, a.pb
     a.step(still, np.array([-1e-3, 0, 0, 0, 0]))
     assert a.pa - pa == pytest.approx(p["chamber_stiffness"] * 1e-5) and a.pb == max(p["tank"], pb - p["chamber_stiffness"] * 1e-5)
-
-
-def test_telescope_lost_motion_taken_up_at_each_reversal(tmp_path):
-    file = tmp_path / "t.json"
-    file.write_text(json.dumps(dict(positive=[1.0] * 11, negative=[2.0] * 11, pull_in_m=0.006, push_out_m=0.002)))
-    plant = built("--act-map", "--act-stick", "--act-axes", "sa", "--telescope-lost-motion", str(file), "--dead-time", "0")
-    go = lambda v, n: sum(plant.step(np.array([0, 0, 0, v, 0]), None)[3] for _ in range(n)) * 0.01  # noqa: E731
-    go(0.01, 100)
-    assert go(0.01, 50) == pytest.approx(0.005)
-    assert go(0.0, 100) == 0.0  # kept while it stands
-    assert go(-0.01, 30) == pytest.approx(0.0, abs=1e-12)  # 2 x 3 mm taken up
-    assert go(-0.0002, 100) == pytest.approx(-0.0004)  # no smallest speed
-    assert go(0.01, 100) == pytest.approx(0.008)
-    file.write_text(json.dumps(dict(positive=[1.0] * 11, negative=[1.0] * 11, pull_in_m=1e-6, push_out_m=1e-6, valve=dict(shut_s=0.12, open_s=0.10))))
-    plant = built("--act-map", "--act-stick", "--act-axes", "sa", "--telescope-lost-motion", str(file), "--dead-time", "0")
-    step = lambda v, n: [plant.step(np.array([0, 0, 0, v, 0]), None)[3] for _ in range(n)]  # noqa: E731
-    assert np.flatnonzero(np.array(step(0.01, 40)) > 0)[0] == 22
-    back = np.array(step(-0.01, 8) + step(0.01, 40))  # 80 ms to the other side pass no oil, but shut the valve
-    assert (back >= 0).all() and (back[12:30] == 0).all() and (back[32:] > 0).all()
