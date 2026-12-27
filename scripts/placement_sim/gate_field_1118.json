@@ -1,0 +1,19 @@
+{
+ "source": "18 Nov, field log of the tree (measured_base/settings/out/crane_steps.csv): strokes before the jaws opened; d45 c1_b0 stopped twice and was not placed",
+ "let_go_at_stroke": {
+  "wall_2_1_d45": {
+   "c0_b0": 1,
+   "c0_b1": 1
+  },
+  "wall_2_1_rot90": {
+   "c0_b0": 1,
+   "c0_b1": 1,
+   "c1_b0": 1
+  },
+  "wall_2_1_store": {
+   "c0_b0": 2,
+   "c0_b1": 1,
+   "c1_b0": 1
+  }
+ }
+}

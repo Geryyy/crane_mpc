@@ -140,3 +140,9 @@ def test_telescope_lost_motion_taken_up_at_each_reversal(tmp_path):
     assert go(-0.01, 30) == pytest.approx(0.0, abs=1e-12)  # 2 x 3 mm taken up
     assert go(-0.0002, 100) == pytest.approx(-0.0004)  # no smallest speed
     assert go(0.01, 100) == pytest.approx(0.008)
+    file.write_text(json.dumps(dict(positive=[1.0] * 11, negative=[1.0] * 11, pull_in_m=1e-6, push_out_m=1e-6, valve=dict(shut_s=0.12, open_s=0.10))))
+    plant = built("--act-map", "--act-stick", "--act-axes", "sa", "--telescope-lost-motion", str(file), "--dead-time", "0")
+    step = lambda v, n: [plant.step(np.array([0, 0, 0, v, 0]), None)[3] for _ in range(n)]  # noqa: E731
+    assert np.flatnonzero(np.array(step(0.01, 40)) > 0)[0] == 22
+    back = np.array(step(-0.01, 8) + step(0.01, 40))  # 80 ms to the other side pass no oil, but shut the valve
+    assert (back >= 0).all() and (back[12:30] == 0).all() and (back[32:] > 0).all()

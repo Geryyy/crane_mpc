@@ -237,3 +237,20 @@ def test_statics_raise_only_a_lidar_reading_in_the_jaws(statics, rise):
     assert z("c", 0.3) == pytest.approx(rise)  # neighbour
     w.carried = None
     assert z("b", 0.3) == pytest.approx(rise)  # set down
+
+
+@pytest.mark.parametrize("let_go, strokes, end", [(1, ["early"], "release"), (2, ["early", "early"], "release"), (2, ["landed"], "release"), (None, ["early", "early"], "stroke early")])
+def test_gate_as_field_goes_on_at_the_cranes_stroke(let_go, strokes, end):
+    field = {} if let_go is None else {"c0_b0": let_go}
+    seq = sequence.Sequence(Clock(), None, SimpleNamespace(slow_down=1, plan="p", crane_settings=True, gate_as_field=field))
+    seq.ev, seq.slot, seq.hold, states, done = {"early": 0, "phases": [], "gate": [], "went_on": 0}, "c0_b0", None, iter(strokes), []
+    seq.pickup_offset, seq.approach, seq.entry, seq.lift = lambda: None, lambda g: True, lambda: None, lambda **k: None
+    seq.stroke = lambda: (seq.ev["gate"].append(s := next(states)), s)[1]
+    seq.release = lambda hold: done.append("release")
+    if end == "release":
+        seq._place()
+        assert done == ["release"] and seq.ev["went_on"] == (strokes[-1] == "early")
+    else:
+        with pytest.raises(sequence.PlaceFailed, match=end):
+            seq._place()
+    assert seq.ev["gate"] == strokes

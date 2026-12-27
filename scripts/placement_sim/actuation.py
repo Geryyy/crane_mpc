@@ -62,7 +62,9 @@ law, so the force carries over at both ends.
 motion, hysteresis, creep, step flow, `--hold-k-scale` have no effect on it); class SlewOne.
 `--telescope-lost-motion FILE`: the telescope's map as measured under way, and after a reversal it
 stands until `pull_in_m` / `push_out_m` of delivered travel are taken up, kept while it stands; in
-place of its table (which held the standing time as well), one-sided breakaway and release.
+place of its table (which held the standing time as well), one-sided breakaway and release. With
+`valve` in the file its dead time is the valve driver's, as SlewOne's: shut `shut_s` after the
+command leaves a side, open once it kept the other for `open_s` more.
 `--act-descent`: boom lowering with a block in the jaws (`observe_load`, run_wall only) in place of
 the load-blind map row, and a boom lag; `descent`, attribution/descent. The in-air law holds while
 the block lands: the field's landing rate is a closed-loop reading the rigid contact here stalls on.
@@ -335,6 +337,7 @@ class Actuation:
             for side in ("positive", "negative"):
                 p[f"map_{side}"]["sa"] = q[side]
             self.lost = np.array([q["pull_in_m"], q["push_out_m"]])
+            self.valve = q.get("valve")
         if self.map_on:
             scale = on * options.act_map * np.array([p["map_scale"][a] for a in AXES])
             self.gain = {
@@ -368,6 +371,9 @@ class Actuation:
         if options.act_delay is not None:
             delay = np.where(on, options.act_delay * np.array([p["dead_time_s"][a] for a in AXES]),
                              delay)
+        if self.lost is not None and self.valve:
+            delay[TELE] = self.valve["shut_s"]
+            self.n_open = int(round(self.valve["open_s"] / self.dt))
         self.n_delay = np.round(delay / self.dt).astype(int)
         nan = float("nan")
         stick = options.act_stick
@@ -406,6 +412,7 @@ class Actuation:
         self._last = None
         self.shut = u0 == 0.0  # delayed command 0, per axis
         self.taken = 0.5 * (1.0 + np.sign(u0[TELE]))  # telescope: 0 pulling in .. 1 pushing out
+        self.tele_side, self.tele_since = np.sign(u0[TELE]), np.inf
 
     def shape(self, u) -> np.ndarray:
         if not self.map_on:
@@ -444,8 +451,13 @@ class Actuation:
                 else:
                     out[i] = 0.0
         if self.lost is not None:
-            travel = self.lost[int(u[TELE] > 0.0)]
-            x = self.taken + u[TELE] * self.dt / travel
+            v, side = u[TELE], np.sign(u[TELE])
+            self.tele_since = self.tele_since + 1 if side == self.tele_side else 0
+            self.tele_side = side
+            if self.valve and self.tele_since < self.n_open:
+                v = 0.0
+            travel = self.lost[int(v > 0.0)]
+            x = self.taken + v * self.dt / travel
             self.taken = min(1.0, max(0.0, x))
             out[TELE] = (x - self.taken) * travel / self.dt
         return out

@@ -329,6 +329,13 @@ def arguments(argv):
         help="the drawn day's lidar height error (line over reach) taken off: --statics was fitted with the "
         "crane's lidar as truth and holds that day's already",
     )
+    parser.add_argument(
+        "--gate-as-field",
+        type=Path,
+        metavar="JSON",
+        help="for the error terms: a stroke stopped too high goes on to the release where the crane went on "
+        "on 18 Nov (gate_field_1118.json: stroke at which it let go, per slot); gate's verdicts in the csv",
+    )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
@@ -368,6 +375,8 @@ def arguments(argv):
             raise SystemExit("--statics: lidar_frame truck and spring scales 1 only")
     if options.lidar_height_once and (options.statics is None or options.mount != "column"):
         raise SystemExit("--lidar-height-once: needs --statics, column lidar")
+    if options.gate_as_field is not None:
+        options.gate_as_field = json.loads(options.gate_as_field.read_text())["let_go_at_stroke"][options.plan]
     if options.tree_heights is not None:
         if options.statics is None:
             raise SystemExit("--tree-heights: needs --statics")
@@ -558,7 +567,7 @@ def main(argv=None) -> int:
             com,
             depth.get(slot),
         )
-        first = len(world.log)
+        first, seq.slot = len(world.log), slot
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
         away = W.to_k0(A_w) - T[:2]  # off the face the block is set against; start, bridge: 0
         hold = options.release_along * away / max(np.hypot(*away), 1e-9) * (np.hypot(*away) > 0.01)

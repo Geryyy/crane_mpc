@@ -1,5 +1,5 @@
 {
- "source": "18 Nov, records/.../measured_base/tele_store/lost_motion2.py: speed over command under way at actuation.MAP_SPEED, travel at 33 and 23 reversals; checked by check_c/",
+ "source": "18 Nov, records/.../measured_base/tele_store/lost_motion2.py, lost_motion3.py, valve.py: speed over command under way at actuation.MAP_SPEED, travel at 33 and 23 reversals, valve driver off the recorded current; checked by check_c/",
  "positive": [
   3.8,
   2.53,
@@ -37,5 +37,9 @@
    0.0,
    0.006
   ]
+ },
+ "valve": {
+  "shut_s": 0.12,
+  "open_s": 0.1
  }
 }

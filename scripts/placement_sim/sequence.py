@@ -66,6 +66,7 @@ def release_seq(options):
 
 class Sequence:
     in_hand = left = None  # last offset read in the jaws; pose believed when they opened
+    slot = None  # run_wall's, for --gate-as-field
     reads_high = 0.0  # m, --tree-heights without --detector
 
     def __init__(self, world, moves, options, rng=None):
@@ -331,6 +332,8 @@ class Sequence:
             ev["pickup_shift"] = self.shift
         if self.crane:
             ev["retry"] = ""
+        if getattr(self.o, "gate_as_field", None) is not None:
+            ev.update(gate=[], went_on=0)
         try:
             self._place()
         except PlaceFailed as why:
@@ -359,7 +362,7 @@ class Sequence:
             return self.early_contact()
         self.phase("stroke")
         state = self.stroke()
-        if state == "early":
+        if state == "early" and not self.crane_went_on(state):
             ev["early"] += 1
             if self.crane:  # ForceFailure: Deactivate controller
                 self.w.controller(False)
@@ -369,7 +372,7 @@ class Sequence:
                 raise PlaceFailed("re-entry met something")
             self.phase("stroke")
             state = self.stroke()
-        if state != "landed":
+        if state != "landed" and not self.crane_went_on(state):
             raise PlaceFailed(f"stroke {state}")
         self.release(self.hold)
 
@@ -499,6 +502,14 @@ class Sequence:
         self.dz = meas[:2] + off
         return None
 
+    def crane_went_on(self, state):
+        """--gate-as-field: the crane let the block go at this stroke, whatever the gate says here."""
+        field = getattr(self.o, "gate_as_field", None)
+        on = field is not None and state == "early" and field.get(self.slot) == len(self.ev["gate"])
+        if on:
+            self.ev["went_on"] = 1
+        return on
+
     def stroke(self):
         """SubTreeTouchdownStroke: straight down to place_z - 0.20 until load-off."""
         T = self.T
@@ -513,9 +524,10 @@ class Sequence:
             raise PlaceFailed("stroke IK")
         self.cmds.append((self.w.t, self.dz.copy()))
         self.ev["t_stroke"] = self.w.t
-        state = self.execute(
-            traj, LoadOff(T[2], max_above=0.10, floor=0.25), linger=10.0
-        )
+        watch = LoadOff(T[2], max_above=0.10, floor=0.25)
+        state = self.execute(traj, watch, linger=10.0)
+        if getattr(self.o, "gate_as_field", None) is not None:
+            self.ev["gate"].append(f"{state or 'timeout'} {1e3 * watch.lowest:.0f}")
         if state in ("landed", "early"):
             self.ev["t_lo"] = self.w.t
         return state or "timeout"
@@ -611,6 +623,8 @@ def budget(ev, log, T, yaw_t, A, u):
         if k in ev
     }
     out["early_contacts"] = out.pop("early")
+    if "gate" in ev:  # --gate-as-field: verdict and height (mm over the target) of every stroke
+        out["gate"], out["went_on"] = "; ".join(ev["gate"]), ev["went_on"]
     for k in ("g_pick", "g_lift", "pickup_shift"):
         if k in ev:
             out[f"{k}_radial_mm"], out[f"{k}_tangential_mm"] = 1e3 * ev[k]
