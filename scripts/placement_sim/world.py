@@ -374,21 +374,24 @@ class World:
         return off @ Rh.reshape(3, 3)
 
     def tool_frames(self):
-        """K8 TCP and both jaws' (arm, rail) frames as the controller has them, 4x4 in the ground frame."""
-        def frame(body):
-            t = np.eye(4)
-            t[:3, :3], t[:3, 3] = self.data.xmat[body].reshape(3, 3), self.data.xpos[body]
-            return t
-
-        p, R = self.fk_tcp()
-        t = np.eye(4)
-        t[:3, :3], t[:3, 3] = R, p
-        if getattr(self.options, "statics", None):
-            t[:3, 3] = self.to_truck(p, back=True)
-            t[:3, :3] = np.array([self.to_truck(p + a, back=True) - t[:3, 3] for a in R.T]).T
-        shift = t @ np.linalg.inv(frame(self.tcp))
-        a, b, c, d = (shift @ frame(self.data.body(n).id) for n in RAILS)
-        return t, [(a, b), (c, d)]
+        """K8 TCP and both jaws' (arm, rail) frames of the crane's elastic/ tree, 4x4 in the ground frame:
+        the reported joints with the telescope bent under its own weight (elastic.bending)."""
+        q, d = self.q, self._scratch
+        self.plant._write(d, q)
+        bend = d.qpos[self.springs.qpos[2]]
+        d.qpos[self.springs.qpos[2]] = bend + self.elastic.bending(dict(zip(NAMES, q)))
+        self.mj.mj_kinematics(self.model, d)
+        frames = []
+        for body in (self.tcp, *(self.model.body(n).id for n in RAILS)):
+            p, R, t = d.xpos[body].copy(), d.xmat[body].reshape(3, 3).copy(), np.eye(4)
+            if getattr(self.options, "statics", None):
+                o = self.to_truck(p, back=True)
+                p, R = o, np.array([self.to_truck(p + a, back=True) - o for a in R.T]).T
+            t[:3, :3], t[:3, 3] = R, p
+            frames.append(t)
+        d.qpos[self.springs.qpos[2]] = bend
+        k8, a, b, c, e = frames
+        return k8, [(a, b), (c, e)]
 
     def _hold(self):
         """Wrench the clamped block puts on the crane: hand contacts plus the payload's weight.

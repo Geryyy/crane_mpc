@@ -200,3 +200,12 @@ def test_the_detector_gets_clutter_only_round_a_block_in_the_jaws(tmp_path):
         d = D.surface_distance(lidar.detector.points - pose[:3])
         assert ((d > 0.05) & (d < 0.25)).sum() == extra  # two returns, one ray: one is left
         assert ((np.abs(d) < 0.02).sum() > 200) and (d > 0.6).any()  # block, jaws' mesh or ground
+
+
+def test_set_s_reads_a_block_as_the_calibration_says():
+    # head truly at set S, scale unapplied, believed at set T: -13 mm to the left, 26 mm outwards
+    lidar = P.Perception(dict(OFF, mount=1.0, angle_scale=1.0), seed=0, set_s=True)
+    lidar.mount_error["column"] = (np.zeros(3), np.zeros(3))
+    pose = np.array([5.5, 0.0, -0.1, 0.0])
+    off = 1e3 * (lidar.scan({"b": {"pose": pose, "size": SIZE}}, ["b"], state(), "column")["b"] - pose)
+    assert off[1] == pytest.approx(-13, abs=6) and off[0] == pytest.approx(26, abs=6)

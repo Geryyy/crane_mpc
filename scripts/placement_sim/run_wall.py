@@ -128,6 +128,12 @@ def arguments(argv):
         "filter.inner_clearance_m=0.08",
     )
     parser.add_argument(
+        "--lidar-true",
+        choices=("setS",),
+        help="column lidar: true mount = calibration set S (with the angle scale), believed set T as "
+        "before; replaces the shift perception.COLUMN_OFFSET",
+    )
+    parser.add_argument(
         "--elastic-scale",
         action="append",
         default=[],
@@ -334,12 +340,17 @@ def arguments(argv):
         if not options.idle_off or seq is None or options.measure != "absolute":
             raise SystemExit("--crane-settings: needs --idle-off, --release-seq, --measure absolute")
         options.boom_i = 0.05
+    if options.lidar_true and (
+        options.lidar_tf_nominal or options.mount != "column" or options.perception != "perception"
+    ):
+        raise SystemExit("--lidar-true: --perception perception, column lidar, not with --lidar-tf-nominal")
     if options.detector is not None and not (
         options.detector_clutter and options.jaw_occlusion and options.crane_settings
+        and options.elastic_joints and options.elastic == "elastic"
         and options.mount == "column" and options.perception == "perception"
     ):
         raise SystemExit("--detector: needs --perception perception --mount column --detector-clutter "
-                         "--jaw-occlusion --crane-settings")
+                         "--jaw-occlusion --crane-settings --elastic elastic --elastic-joints")
     if options.grasp_com is not None:
         options.grasp_com = json.loads(options.grasp_com.read_text())[options.plan]
     if options.in_hand_offset is not None:
@@ -422,6 +433,8 @@ def main(argv=None) -> int:
             k: float(v) for k, v in (s.split("=") for s in options.perception_scale)
         }
         extra = {"nominal_tf": True} if options.lidar_tf_nominal else {}
+        if options.lidar_true:
+            extra["set_s"] = True
         lidar = perception.configure(scales or None, rng["perception"], **extra)
         if options.detector:
             from detector import Detector

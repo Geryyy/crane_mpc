@@ -87,6 +87,8 @@ AXIS_COST_RATIO = 0.8  # a 90 deg flip from the prior yaw must fit this much bet
 # moved_with_q1 -> sensor_konsole (crane.urdf.xacro), sensor_konsole -> seyond (set T, 11-18)
 KONSOLE = ((0.136, 0.517, 2.565), (-0.025213, 0.421023, 0.017408))
 SEYOND = ((0.07678, -0.00181, -0.03714), (1.600809, 0.021887, -0.407292))
+# set S, 11-18: where the head really is if the angle scale is real; the crane believed set T
+SET_S = ((0.0475, 0.0022, -0.0487), (0.70459, -0.13599, -0.14562, 0.68107))  # xyz m, quat xyzw
 # tip: on the inner telescope, back from K5 and above it; boresight down, the 120 deg fan
 # tangential, epsilon (-57..14 deg) centred on the vertical in the radial plane
 TIP_BACK, TIP_UP = 0.35, 0.10  # m
@@ -428,15 +430,17 @@ class Perception:
 
     detector = None  # detector.Detector: replaces box fit, row split and sampling error
 
-    def __init__(self, scales=None, seed=None, column_offset=COLUMN_OFFSET):
+    def __init__(self, scales=None, seed=None, column_offset=COLUMN_OFFSET, set_s=False):
+        """set_s: the column head truly at SET_S, in place of set T moved by column_offset."""
         unknown = set(scales or {}) - set(SOURCES)
         if unknown:
             raise ValueError(f"unknown sources {sorted(unknown)}, known {SOURCES}")
         self.scales = {name: 1.0 for name in SOURCES}
         self.scales.update(scales or {})
+        self.set_s = set_s
         self.rng = np.random.default_rng(seed)  # int or run_wall's Generator
         self.mount_error = {  # translation, rotation vector in the sensor's parent frame
-            "column": (np.array(column_offset), self.rng.normal(0.0, MOUNT_ROT_SD)),
+            "column": (np.zeros(3) if set_s else np.array(column_offset), self.rng.normal(0.0, MOUNT_ROT_SD)),
             "tip": (
                 self.rng.normal(0.0, TIP_OFFSET_SD, 3),
                 self.rng.normal(0.0, MOUNT_ROT_SD),
@@ -469,9 +473,13 @@ class Perception:
         error = _transform(
             offset, Rotation.from_rotvec(rotvec * np.ones(3)).as_matrix()
         )
+        true_nominal = None
         if mount == "column":
             nominal = _transform(*KONSOLE) @ _transform(*SEYOND)
             true_parent, believed_parent = _rz(q[0]), _rz(believed[0])
+            if self.set_s and self._scale("mount"):
+                head = _transform(SET_S[0], Rotation.from_quat(SET_S[1]).as_matrix())
+                true_nominal = _transform(*KONSOLE) @ head
         elif mount == "tip":
             nominal = _tip_mount()
             true_parent = _field(crane_state, "tip_pose_true", None)
@@ -482,7 +490,8 @@ class Perception:
             believed_parent = _fk(believed, "TIP")
         else:
             raise ValueError(f"mount {mount!r}, expected one of {MOUNTS}")
-        return true_parent @ error @ nominal, believed_parent @ nominal
+        true_nominal = nominal if true_nominal is None else true_nominal
+        return true_parent @ error @ true_nominal, believed_parent @ nominal
 
     def _deflection(self, q, payload_kg):
         """Return true - read theta2, theta3 of the real chain: boom gain, payload droop."""
@@ -770,10 +779,11 @@ def _lift_sign(joint):
 _default = None
 
 
-def configure(scales=None, seed=None, nominal_tf=False) -> Perception:
+def configure(scales=None, seed=None, nominal_tf=False, set_s=False) -> Perception:
     """Replace the module instance the two functions below use."""
     global _default
-    _default = Perception(scales, seed, COLUMN_OFFSET_NOMINAL if nominal_tf else COLUMN_OFFSET)
+    offset = COLUMN_OFFSET_NOMINAL if nominal_tf else COLUMN_OFFSET
+    _default = Perception(scales, seed, offset, set_s)
     return _default
 
 
