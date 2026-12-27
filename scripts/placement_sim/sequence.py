@@ -188,7 +188,7 @@ class Sequence:
                 if self.statics:
                     cs["priors"][block] = w.to_truck(cs["priors"][block], back=True)
             if getattr(self.o, "detector", None):
-                cs["request"] = self.request(block, ground, cs["priors"].get(block))
+                cs["request"] = self.request(block, cs["priors"].get(block))
             m = d = None
             if ref is not None:
                 d = w.perception.measure_relative(w, block, ref[0], cs, self.o.mount)
@@ -212,9 +212,10 @@ class Sequence:
             out[:2] += radial(w.fk_tcp()[0][:2]).T @ self.bias
         return out
 
-    def request(self, block, ground, fk):
+    def request(self, block, fk):
         """What the tree tells the detector: the block's pose by the joints and the last offset read in the
-        jaws (before the first: FK), the tool's frames. `ground`: a block not yet taken."""
+        jaws (before the first: FK), the tool's frames. The pickup reading too is of a block in the jaws:
+        here it hangs, and asked as one on the ground the detector finds none that high."""
         w = self.w
         if self.in_hand is not None and block == w.carried:
             believed = self.by_joints()
@@ -223,7 +224,7 @@ class Sequence:
         if believed is not None and self.statics:
             believed = w.to_truck(believed, back=True)
         k8, rails = w.tool_frames()
-        mode = "PLACED" if block != w.carried else "BLOCK" if ground else "GRASPED"
+        mode = "GRASPED" if block == w.carried else "PLACED"
         return dict(prior=level(fk if believed is None else believed), mode=mode, k8=k8, rails=rails)
 
     def leave(self):
