@@ -212,6 +212,22 @@ class BoomPlay:
         self.x = np.array([a + 0.056813 * inn - 0.01 * b, bias])
 
 
+class BoomImu:
+    """--lever boom-imu: error of the boom's pitch by the link IMUs, rad: slow wander + noise. 18 Nov: height of the
+    block from the last reading to contact 5.2 mm RMS at 6 m (joint/out/leave.txt), step to step at rest 0.07 mrad."""
+
+    WANDER, TAU, NOISE = 0.6e-3, 30.0, 0.07e-3  # rad (0.85e-3 between two times), s, rad
+
+    def __init__(self, rng):
+        self.rng, self.slow = rng, 0.0
+        self.error = 0.0
+
+    def update(self, h):
+        a = np.exp(-h / self.TAU)
+        self.slow = a * self.slow + self.WANDER * np.sqrt(1 - a * a) * self.rng.standard_normal()
+        self.error = self.slow + self.NOISE * self.rng.standard_normal()
+
+
 class World:
     """Plant + JTC + blocks; one `tick` = one 10 ms JTC cycle."""
 
@@ -241,6 +257,10 @@ class World:
         self.sensed = None
         if noise is not None or smooth:
             self.sensed = Feedback(noise, actuation.stream(options.seed, f"feedback {options.plan}"), smooth)
+        levers = getattr(options, "lever", None) or ()
+        self.true_boom = "boom-true" in levers or "boom-imu" in levers
+        self.imu = BoomImu(actuation.stream(options.seed, f"imu {options.plan}")) if "boom-imu" in levers else None
+        self.rail = None  # --lever slew-ideal while it acts: slew angle the column is held at
         name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
         self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
         self.tcp = name(mj.mjtObj.mjOBJ_BODY, TCP_BODY)
@@ -556,7 +576,15 @@ class World:
             q[1] -= self.play.dq
         if self.sensed is not None:
             q[PLANNED] += self.sensed.dq
+        if self.true_boom:
+            q[1] = self.boom_pitch()
         return q
+
+    def boom_pitch(self):
+        """True pitch of the boom's end: joint, --statics' angle error, spring under the load."""
+        q = self.plant.q
+        d2, _ = self.elastic._structure(dict(zip(NAMES, q)), 0.0)
+        return q[1] + d2 + self.springs.angles[1] + (self.imu.error if self.imu else 0.0)
 
     def _sense(self):
         if self.sensed is not None:
@@ -571,7 +599,35 @@ class World:
             q[1], dq[1] = q[1] - self.play.dq, dq[1] - self.play.dv
         if self.sensed is not None:
             q, dq = q + self.sensed.dq, dq + self.sensed.dv
+        if self.true_boom:
+            q[1] = self.boom_pitch()
+            dq[1] = self.plant.dq[1] + (0.0 if self.sensed is None else self.sensed.dv[1])
         return q, dq
+
+    def rail_slew(self, on):
+        """--lever slew-ideal: the column follows its reference whatever pushes; off: standing in its friction."""
+        dof, m = self.plant._planned_dof[0], self.model
+        if on and self.rail is None:
+            self.rail, self.armature, self.pressed = float(self.plant.q[0]), m.dof_armature[dof], 0
+            m.dof_armature[dof] = 1e9
+        elif not on and self.rail is not None:
+            self.rail, m.dof_armature[dof] = None, self.armature
+            self.data.qvel[dof] = 0.0
+            self.plant.forward()
+            slew = self.chain.actuator
+            x = float(self.plant.h_eff[0]) + slew.p["zero"]
+            slew.pressures(max(x, 0.0), max(-x, 0.0))
+
+    def _rail(self, h):
+        """Slew rate for this tick; first contact in a stroke ends it (5 % of the weight for 0.1 s)."""
+        if self.jtc_on:
+            self.rail = float(self.track.sample(self.t + h)[0][0])
+        stroke = self.watch is not None and self.watch.max_above > 0.0
+        self.pressed = self.pressed + 1 if stroke and self.support() > 0.05 * MASS * 9.81 else 0
+        if self.pressed >= 10:
+            self.rail_slew(False)
+        else:
+            self.data.qvel[self.plant._planned_dof[0]] = (self.rail - self.plant.q[0]) / h
 
     def fk_tcp(self):
         """Rigid FK of K8 TCP at the reported joints: what planner, JTC and BT see."""
@@ -653,6 +709,10 @@ class World:
             chain.actuator.observe_load(self.load / self.payload if self.payload else None)
         if self.springs is not None:
             self.springs.update()
+        if self.rail is not None:
+            self._rail(h)
+        if self.imu is not None:
+            self.imu.update(h)
         p.drive(chain.actuator, chain.psi.apply(u), h)
         self.t += h
         if abs(p.dq[0]) > 2e-3:

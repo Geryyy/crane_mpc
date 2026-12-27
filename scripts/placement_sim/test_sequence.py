@@ -254,3 +254,24 @@ def test_gate_as_field_goes_on_at_the_cranes_stroke(let_go, strokes, end):
         with pytest.raises(sequence.PlaceFailed, match=end):
             seq._place()
     assert seq.ev["gate"] == strokes
+
+
+def test_trim_slew_holds_the_last_goal_until_the_encoder_is_there():
+    w, seq = Clock(), None
+    w.track, w.slew, goal = SimpleNamespace(q=np.array([[0.1, 1.0, 0.2, 0.9, 0.0]])), 0.104, 0.1
+    w.jtc_on = False
+    w.feedback = lambda: (np.array([w.slew, 1.0, 0.2, 0.9, 0.0]), np.zeros(5))
+    tick, on = w.tick, []
+
+    def creep():
+        tick()
+        if on and on[-1]:
+            assert w.track.q[-1][0] == goal
+            w.slew -= 2e-5  # 2 mrad/s
+
+    w.tick, w.controller = creep, lambda x: on.append(x)
+    seq = sequence.Sequence(w, None, SimpleNamespace(slow_down=1, plan="p", lever=["slew-trim"]))
+    seq.ev, seq.settle = {}, lambda *a: None
+    seq.trim_slew()
+    first, last, took = seq.ev["trim"][0]
+    assert first == pytest.approx(4e-3) and abs(last) <= 1e-3 and took == pytest.approx(1.8, abs=0.05) and on == [True, False]

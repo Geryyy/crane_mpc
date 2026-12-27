@@ -19,7 +19,7 @@ import numpy as np
 from actuation import stream
 from detector import level
 from moves import A2B_TCP_Z
-from world import GRIP_Z, LOG, PLANNED, LoadOff, wrap
+from world import GRIP_Z, LOG, PLANNED, LoadOff, Track, wrap
 
 WITHIN = 0.03  # m, in-air exit; run_wall --in-air-exit
 REFLY = 0.02  # m short along the entry
@@ -65,6 +65,7 @@ def release_seq(options):
 
 
 class Sequence:
+    levers = ()
     in_hand = left = None  # last offset read in the jaws; pose believed when they opened
     slot = None  # run_wall's, for --gate-as-field
     reads_high = 0.0  # m, --tree-heights without --detector
@@ -77,6 +78,7 @@ class Sequence:
         self.statics = getattr(options, "statics", None)
         heights = getattr(options, "tree_heights", None)
         self.reads_high = heights["reading_high_m"] if heights and not getattr(options, "detector", None) else 0.0
+        self.levers = getattr(options, "lever", None) or ()
         self.told_error = stream(options.seed, f"told {options.plan}") if self.statics else None
         self.tol = 0.05  # rad (m), ex_goal_tolerance; lifts 0.20, entry 0.02
         self.sd_fine = self.sd * (FINE_PACE.get(options.plan, 1.0) if self.crane else 1.0)
@@ -194,12 +196,14 @@ class Sequence:
             if getattr(self.o, "detector", None):
                 cs["request"] = self.request(block, cs["priors"].get(block))
             m = d = None
-            if ref is not None:
+            if "reading-exact" in self.levers:
+                m = w.block_pose(block)
+            elif ref is not None:
                 d = w.perception.measure_relative(w, block, ref[0], cs, self.o.mount)
                 m = None if d is None else ref[1] + d
             if m is None:
                 m = w.perception.measure_block(w, block, cs, self.o.mount)
-                if self.statics and m is not None:
+                if self.statics and m is not None and "reading-exact" not in self.levers:
                     m = w.to_truck(m)
                     m[2] += self.reads_high
                     if block == w.carried and not ground:
@@ -274,9 +278,30 @@ class Sequence:
         state = self.execute(traj, LoadOff(self.T[2], max_above=-1.0, floor=10.0))
         if state is None:
             self.settle(0.05, 2.7)
+            if "slew-trim-air" in self.levers and z > self.T[2] + 0.5:
+                self.trim_slew()
         return state
 
+    def trim_slew(self):
+        """--lever slew-trim: controller on again on the last goal until the slew's encoder is within 1 mrad of it, two tries or 6 s."""
+        w, goal, t0 = self.w, self.w.track.q[-1].copy(), self.w.t
+        off = lambda: w.feedback()[0][0] - goal[0]  # noqa: E731
+        first = off()
+        for _ in range(2):
+            if abs(off()) <= 1e-3:
+                break
+            w.controller(True)
+            w.track = Track.hold(w.t, goal)
+            self.run(3.0, lambda: abs(off()) <= 1e-3)
+            w.controller(False)
+            self.run(0.3)  # valve shuts, column runs on
+        if w.t > t0:
+            self.settle(0.05, 0.5)
+        self.ev.setdefault("trim", []).append((first, off(), w.t - t0))
+
     def lift(self, loaded, off_after=False):
+        if "slew-ideal" in self.levers:
+            self.w.rail_slew(False)
         self.tol = 0.20
         slow = LIFT_SD if loaded or not self.crane else 1.0
         traj = self.mv.grip(self.w.q, None, self.tool_yaw, gt_lift, self.sd * slow)
@@ -379,6 +404,8 @@ class Sequence:
     def approach(self, g):
         """SubTreeMoveAbove + SubTreePlaceApproach; False on early contact."""
         w, ev, T, A = self.w, self.ev, self.T, self.A
+        if "slew-ideal" in self.levers:
+            w.rail_slew(False)
         self.phase("transfer")
         self.tol = 0.05
         a2b = np.r_[A, A2B_TCP_Z - GRIP_Z]
@@ -392,6 +419,8 @@ class Sequence:
         self.execute(plan)
         self.settle(0.05, 2.7)
         self.phase("approach")
+        if "slew-ideal" in self.levers:
+            w.rail_slew(True)
         if not ev.get("retry"):
             self.move_in_jaws(A)
         off = np.zeros(2)
@@ -467,6 +496,8 @@ class Sequence:
         T, A, off, ev = self.T, self.A, self.off, self.ev
         ev["n_entries"] += 1
         self.tol = 0.02
+        if "slew-ideal" in self.levers:  # after a high stop: again
+            self.w.rail_slew(True)
         ev["steps"] = []
         z = T[2] + 0.35
         if (s := self.descend(A + off, z)) is not None:
@@ -476,7 +507,10 @@ class Sequence:
             return s
         ev["steps"].append({"t0": t0, "t": self.w.t, "cmd": T[:2] + off, "meas": None})
         self.dz = T[:2] + off
+        trim = "slew-trim" in self.levers or "slew-trim-air" in self.levers
         if np.hypot(*(A - T[:2])) < 0.01:  # course start or bridge: no face to hold
+            if trim:
+                self.trim_slew()
             return None
         off_b = np.zeros(2)
         read = self.from_joints if self.crane else lambda s: self.measure(self.block, s)
@@ -496,6 +530,8 @@ class Sequence:
             ev["steps"].append(
                 {"t0": t0, "t": self.w.t, "cmd": T[:2] + off + off_b, "meas": None}
             )
+        if trim:
+            self.trim_slew()
         m0 = self.w.t
         meas = read(0.5)
         ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
@@ -551,6 +587,8 @@ class Sequence:
     def release(self, hold=(0.0, 0.0), landed=True):
         """SubTreeRelease; default: jaws open at once under the JTC hold, --release-seq: field order."""
         self.phase("release")
+        if "slew-ideal" in self.levers:
+            self.w.rail_slew(False)
         seq = release_seq(self.o)
         ramp = getattr(self.o, "release_ramp", None) if seq else None
         stiff = getattr(self.o, "hold_k_scale", None) if seq else None
@@ -623,6 +661,9 @@ def budget(ev, log, T, yaw_t, A, u):
         if k in ev
     }
     out["early_contacts"] = out.pop("early")
+    if "trim" in ev:  # --lever slew-trim: tries before the stroke, slew off its goal before and after, time
+        out["trim_before_mrad"], out["trim_after_mrad"] = (1e3 * ev["trim"][-1][k] for k in (0, 1))
+        out["trim_s"] = sum(x[2] for x in ev["trim"])
     if "gate" in ev:  # --gate-as-field: verdict and height (mm over the target) of every stroke
         out["gate"], out["went_on"] = "; ".join(ev["gate"]), ev["went_on"]
     for k in ("g_pick", "g_lift", "pickup_shift"):
