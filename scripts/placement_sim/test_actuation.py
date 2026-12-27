@@ -126,3 +126,21 @@ def test_slew_one_valve_driver_chambers_and_friction():
     pa, pb = a.pa, a.pb
     a.step(still, np.array([-1e-3, 0, 0, 0, 0]))
     assert a.pa - pa == pytest.approx(p["chamber_stiffness"] * 1e-5) and a.pb == max(p["tank"], pb - p["chamber_stiffness"] * 1e-5)
+
+
+def test_slew_one_inlet_by_the_valve_current():
+    model = argparse.Namespace(dof_solref=np.zeros((3, 2)), dof_solimp=np.zeros((3, 5)), dof_damping=np.zeros(3),
+                               dof_frictionloss=np.zeros(3), opt=argparse.Namespace(timestep=5e-4))
+    plant = argparse.Namespace(model=model, _planned_dof=np.array([2, 0, 1]))
+    a = built("--slew-one", os.path.join(os.path.dirname(__file__), "slew_one_valve_1118.json"), plant=plant)
+    a.sp = lambda u: u
+    small, wide = [], []
+    for sp, q in ((0.0138, small), (0.060, wide)):
+        a.reset()
+        for _ in range(60):
+            a.step(np.array([sp, 0, 0, 0, 0]), np.zeros(5))
+            q.append(a.q_in)
+    small, wide = np.array(small), np.array(wide)
+    first = np.argmax(wide > 0)
+    assert first == np.argmax(np.array(wide) > 0) and wide[first + 5] > 0.8 * wide[-1]  # wide: with the current
+    assert small[first + 7] == 0.0 and small[first + 25] == pytest.approx(small[-1], rel=0.1)  # step: after its ramp

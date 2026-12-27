@@ -789,6 +789,9 @@ class SlewOne:
     Psi -> sp; valve shuts `shut_s` after sp, opens once the delayed sp kept its side for `open_s`;
     one chamber filled by flow(|sp|) with a lag, the other drained through `outlet`; shut: both trapped.
     Torque pA - pB - zero; Coulomb friction F0 + F1 x boom force and viscous damping in the joint.
+    With `valve` in the file the inlet follows the valve current as read on the crane instead of a lag
+    from the opening: sp `value_s` ago through `lag_s`, `short` less for `flat_s` after an opening, whole
+    at `full_s`; `outlet_table` over the current.
     """
 
     def __init__(self, inner, options, timestep, plant) -> None:
@@ -798,7 +801,8 @@ class SlewOne:
             p = self.p = json.load(f)
         self.flows = [np.array(p[k], float) for k in ("flow_left", "flow_right")]
         self.n_shut, self.n_open = (int(round(p[k] / self.dt)) for k in ("shut_s", "open_s"))
-        self.alpha = 1.0 - np.exp(-self.dt / p["lag_s"])
+        self.current = p.get("valve")
+        self.alpha = 1.0 - np.exp(-self.dt / (self.current or p)["lag_s"])
         self.table = psi.PSI_1116 if options.chain_psi == "1116" else None
         limit = getattr(inner, "_tau_max", None)  # as C3's block 4
         self.top = np.inf if limit is None else p["tank"] + limit[0]
@@ -830,6 +834,7 @@ class SlewOne:
         sp = 0.0 if abs(v) < MOVING_V else float(np.copysign(np.interp(abs(v), y[1:], x[1:]), v))
         self.history, self.head = np.full(self.n_shut + 1, sp), 0
         self.side, self.since, self.q_in = np.sign(sp), self.n_open, self.flow(sp) if sp else 0.0
+        self.i, self.open_s = abs(sp), 1.0 if sp else 0.0  # valve current / 3.03, time since the opening
         p = (0.0 if tau is None else float(np.asarray(tau, float).reshape(len(AXES))[0])) + self.p["zero"]
         self.pressures(max(p, 0.0), max(-p, 0.0))
 
@@ -862,10 +867,10 @@ class SlewOne:
         p, k = self.p, self.p["chamber_stiffness"]
         d = self.valve(sp)
         if d == 0.0:
-            self.q_in = 0.0
+            self.q_in, self.i, self.open_s = 0.0, 0.0, 0.0
         else:
-            self.q_in += self.alpha * (self.flow(d) - self.q_in)
-            left = np.exp(-k * p["outlet"] * max(1.0, abs(d) / p["outlet_wide"]) * self.dt)
+            wide = (self.by_current if self.current else self.by_lag)(d)
+            left = np.exp(-k * p["outlet"] * wide * self.dt)
             if d > 0.0:
                 self.pa, self.pb = self.pa + k * self.q_in * self.dt, p["tank"] + left * (self.pb - p["tank"])
             else:
@@ -873,6 +878,21 @@ class SlewOne:
         x = k * dq * self.dt
         self.pa = min(self.top, max(p["tank"], self.pa - x))
         self.pb = min(self.top, max(p["tank"], self.pb + x))
+
+    def by_lag(self, d) -> float:
+        """Inlet flow from the opening through a lag; returns the outlet over `outlet`."""
+        self.q_in += self.alpha * (self.flow(d) - self.q_in)
+        return max(1.0, abs(d) / self.p["outlet_wide"])
+
+    def by_current(self, d) -> float:
+        v, n = self.current, len(self.history)
+        x = self.history[(self.head - int(round(v["value_s"] / self.dt))) % n]
+        x = abs(x if x * d > 0.0 else d)
+        gone = min(1.0, max(0.0, (v["full_s"] - self.open_s) / (v["full_s"] - v["flat_s"])))
+        self.i += self.alpha * (max(x - v["short"][int(d < 0.0)] * gone, 1e-6) - self.i)
+        self.open_s += self.dt
+        self.q_in = self.flow(np.copysign(self.i, d))
+        return float(np.interp(self.i, *v["outlet_table"])) / self.p["outlet"]
 
     def command(self, u) -> np.ndarray:
         return self.layer.command(u)
