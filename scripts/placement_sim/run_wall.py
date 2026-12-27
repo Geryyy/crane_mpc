@@ -316,6 +316,19 @@ def arguments(argv):
         "(ground fit; crane 0.018), later ones copied from their reference block in the level frame, "
         "while the ground lies along the rolled truck",
     )
+    parser.add_argument(
+        "--grasp-depth",
+        type=Path,
+        metavar="JSON",
+        help="depth of the block in the jaws less the law of --statics as measured for each 18 Nov grasp, "
+        "in place of its drawn scatter (depth_1118.json)",
+    )
+    parser.add_argument(
+        "--lidar-height-once",
+        action="store_true",
+        help="the drawn day's lidar height error (line over reach) taken off: --statics was fitted with the "
+        "crane's lidar as truth and holds that day's already",
+    )
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
@@ -353,6 +366,12 @@ def arguments(argv):
             raise SystemExit("--statics: 18 Nov plans only")
         if (s["lidar_frame"], s["K_BOOM_scale"], s["TELE_scale"]) != ("truck", 1.0, 1.0):
             raise SystemExit("--statics: lidar_frame truck and spring scales 1 only")
+    if options.lidar_height_once and (options.statics is None or options.mount != "column"):
+        raise SystemExit("--lidar-height-once: needs --statics, column lidar")
+    if options.grasp_depth is not None:
+        if options.statics is None:
+            raise SystemExit("--grasp-depth: needs --statics")
+        options.grasp_depth = json.loads(options.grasp_depth.read_text())["less_law_m"][options.plan]
     if options.feedback_noise is not None:
         options.feedback_noise = json.loads(options.feedback_noise.read_text())
     if hasattr(modules[1], "configure"):
@@ -413,7 +432,10 @@ def hangs(options, slots):
     s, rng = options.statics, actuation.stream(options.seed, f"depth {options.plan}")
     reach = np.array([s["pickup_reach_m"][options.plan][k] for k in slots])
     depth = s["HANG_CAPTURE_m"] + s["HANG_CAPTURE_per_m"] * (reach - s["HANG_REACH_m"])
-    return depth + rng.normal(0.0, s["HANG_sd_m"], len(slots)) + s["SLIP_Z_m"]
+    drawn = rng.normal(0.0, s["HANG_sd_m"], len(slots))
+    if options.grasp_depth is not None:  # a slot without a value keeps the draw
+        drawn = np.array([options.grasp_depth.get(k, d) for k, d in zip(slots, drawn)])
+    return depth + drawn + s["SLIP_Z_m"]
 
 
 def unit(x):
@@ -458,6 +480,8 @@ def main(argv=None) -> int:
         if options.lidar_true:
             extra["set_s"] = True
         lidar = perception.configure(scales or None, rng["perception"], **extra)
+        if options.lidar_height_once:
+            lidar.height = lidar.height_line()
         if options.detector:
             from detector import Detector
 

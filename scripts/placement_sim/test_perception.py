@@ -209,3 +209,15 @@ def test_set_s_reads_a_block_as_the_calibration_says():
     pose = np.array([5.5, 0.0, -0.1, 0.0])
     off = 1e3 * (lidar.scan({"b": {"pose": pose, "size": SIZE}}, ["b"], state(), "column")["b"] - pose)
     assert off[1] == pytest.approx(-13, abs=6) and off[0] == pytest.approx(26, abs=6)
+
+
+def test_height_line_takes_the_day_off_and_draws_nothing():
+    p = P.Perception({"noise": 0.0, "sampling": 0.0, "merge": 0.0, "distortion": 0.0}, 3)
+    state = p.rng.bit_generator.state
+    p.height = p.height_line()
+    assert p.rng.bit_generator.state == state
+    pose = np.array([5.7, 0.0, P.GROUND_Z + 0.3, 0.0])
+    cs = {"q": np.zeros(8), "slew_direction": 0}
+    read = p.measure_block({0: {"pose": pose, "size": np.array([0.9, 0.6, 0.6])}}, 0, cs, "column")
+    assert abs(np.polyval(p.height, 5.7)) > 1e-3
+    assert abs(read[2] - pose[2]) < 1e-3

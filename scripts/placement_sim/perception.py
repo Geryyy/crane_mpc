@@ -429,6 +429,7 @@ class Perception:
     """One calibration instance: the mount errors are drawn once, the scan noise per call."""
 
     detector = None  # detector.Detector: replaces box fit, row split and sampling error
+    height = None  # --lidar-height-once: (slope, offset) over reach, taken off every height
 
     def __init__(self, scales=None, seed=None, column_offset=COLUMN_OFFSET, set_s=False):
         """set_s: the column head truly at SET_S, in place of set T moved by column_offset."""
@@ -727,6 +728,20 @@ class Perception:
             points[ray] = local[i] - bend[ray] * distance[i, None]
         return points[np.isfinite(points).all(1)]
 
+    def height_line(self):
+        """This day's height error of a block on the ground in front of the column, line over reach m."""
+        reach, size = np.arange(4.0, 7.3, 0.4), np.array([0.9, 0.6, 0.6])
+        state, scales, detector = self.rng.bit_generator.state, self.scales, self.detector
+        self.scales = {**scales, "noise": 0.0, "sampling": 0.0, "merge": 0.0}
+        self.detector = None
+        error = []
+        for x in reach:
+            pose = np.array([x, 0.0, GROUND_Z + size[2] / 2, 0.0])
+            cs = {"q": np.zeros(8), "slew_direction": 0}
+            error.append(self.scan({0: {"pose": pose, "size": size}}, [0], cs, "column")[0][2] - pose[2])
+        self.rng.bit_generator.state, self.scales, self.detector = state, scales, detector
+        return np.polyfit(reach, error, 1)
+
     def measure_block(self, world, block_id, crane_state, mount):
         """Estimated (x, y, z, yaw) of one block in world, through the believed slew/FK and the
         mount calibration, as the BT reads it."""
@@ -734,6 +749,9 @@ class Perception:
         if estimate is None:
             return None
         truth, _ = _block(world, block_id)
+        if self.height is not None:
+            estimate = np.array(estimate)
+            estimate[2] -= np.polyval(self.height, np.hypot(*estimate[:2]))
         return _add(truth, estimate - truth)
 
     def measure_relative(self, world, grasped_id, target_id, crane_state, mount):

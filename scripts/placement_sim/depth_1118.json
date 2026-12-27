@@ -1,0 +1,21 @@
+{
+ "source": "18 Nov, records/.../measured_base/tele_store/depth_grasp.py: block and tool fitted to the raw returns in the air (d45 top: detector readings), no contact height",
+ "error_sd_m": 0.004,
+ "less_law_m": {
+  "wall_2_1_d45": {
+   "c0_b0": 0.0001,
+   "c0_b1": 0.0018,
+   "c1_b0": 0.016
+  },
+  "wall_2_1_rot90": {
+   "c0_b0": 0.0004,
+   "c0_b1": 0.0106,
+   "c1_b0": 0.0167
+  },
+  "wall_2_1_store": {
+   "c0_b0": -0.0185,
+   "c0_b1": -0.0056,
+   "c1_b0": -0.0151
+  }
+ }
+}

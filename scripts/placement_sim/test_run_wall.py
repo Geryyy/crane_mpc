@@ -1,3 +1,7 @@
+import argparse
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -89,3 +93,14 @@ def test_in_hand_offset_moves_block_and_mass_and_replaces_the_bias(tmp_path):
     np.testing.assert_allclose(move[:2], d[0], atol=2e-3)  # elastic offset turns with the hang
     assert move[3] == pytest.approx(move[0] * run_wall.W.MASS / (run_wall.W.MASS + w.mount_inertial[0]), abs=2e-3)
     assert abs(move[6]) == pytest.approx(0.475 * d[0, 0], abs=0.004)
+
+
+def test_measured_depth_replaces_the_draw():
+    slots = ["c0_b0", "c1_b0"]
+    statics = json.loads((Path(run_wall.__file__).parent / "statics_1118.json").read_text())
+    o = argparse.Namespace(statics=statics, seed=1, plan="wall_2_1_store", grasp_depth=None)
+    drawn = run_wall.hangs(o, slots)
+    o.grasp_depth = {"c0_b0": -0.0185}
+    depth = run_wall.hangs(o, slots)
+    assert depth[0] == pytest.approx(0.947 - 0.052 * (4.36 - 4.93) - 0.0185 - 0.001)
+    assert depth[1] == drawn[1]
