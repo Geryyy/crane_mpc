@@ -345,11 +345,6 @@ def arguments(argv):
         help="--detector: clutter from the recorded scans closest in view at each reading; off: at the pickup, kept",
     )
     parser.add_argument(
-        "--no-creep",
-        action="store_true",
-        help="dry friction of the blocks without the solver's creep (noslip iterations, impratio 10)",
-    )
-    parser.add_argument(
         "--encoder-step",
         type=float,
         metavar="RAD",
