@@ -403,8 +403,6 @@ class Sequence:
         if not clear:
             return self.early_contact()
         self.phase("entry")
-        if self.near is not None:
-            self.near.alone = False
         if self.entry() is not None:
             return self.early_contact()
         self.phase("stroke")
@@ -441,8 +439,6 @@ class Sequence:
         self.execute(plan)
         self.settle(0.05, 2.7)
         self.phase("approach")
-        if self.near is not None:
-            self.near.alone = self.slot == "c0_b1"  # first block still without a neighbour
         if "slew-ideal" in self.levers:
             w.rail_slew(True)
         if not ev.get("retry"):
