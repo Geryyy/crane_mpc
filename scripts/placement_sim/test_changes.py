@@ -88,3 +88,37 @@ def test_tracked_block_is_the_true_one_and_the_joints_miss_what_they_do_not_see(
     lean = 0.95 * (w.fk_tcp()[1][:2, 2] - w.data.xmat[w.tcp].reshape(3, 3)[:2, 2])
     np.testing.assert_allclose(miss[:2], (tool[:2] + lean), atol=4e-3)
     assert 5e-3 < np.hypot(*miss[:2]) < 0.1
+
+
+def test_near_lidar_gives_the_block_against_the_first_one_and_drops_a_single_jump(tmp_path, monkeypatch):
+    import json
+
+    import detector
+
+    answers = []
+
+    class Core:
+        def __init__(self, *a): pass
+        def __call__(self, points, origin, request): return answers.pop(0)(request)
+
+    monkeypatch.setattr(detector, "Detector", Core)
+    f = tmp_path / "near.json"
+    f.write_text(json.dumps(dict(body="jaw", sensors=[np.eye(4).tolist()], settings={})))
+    opts, (perc, el) = run_wall.arguments(["wall_2_1_store", *STATICS, *SLEW, "--perception", "perception", "--jaw-occlusion", "--crane-settings", "--idle-off", "--release-seq",
+                                           "--change", "near-lidar", "--near-lidar", str(f), "--change-set", "mount=0", "turn=0", "sway=0", "prior=0"])
+    w = world.World(opts, ["block_0", "block_1"], [False, False], perc, el, None)
+    first = np.array([5.0, -2.0, -0.84, 0.3])
+    w.place_block("block_0", first)
+    w.attach("block_1", run_wall.transfer_start(opts, "c0_b1"), 0.0, (0.0, 0.0), 0.0)
+    held, w.near.lidar._returns = w.block_pose("block_1"), lambda *a: np.array([[0.0, 0.0, 0.0]])
+    monkeypatch.setattr(detector, "surface_distance", lambda p: np.zeros(len(p)))
+    off = lambda d: lambda r: (held + d if r["mode"] == "GRASPED" else first)  # noqa: E731
+    told = first + [0.01, -0.02, 0.0, 0.0]  # as refined: misread
+    good, bad, truth = off(0.0), off([0.08, 0, 0, 0]), off(0.0)
+    answers[:] = [good, truth, good, truth]
+    np.testing.assert_allclose(w.near.read(("block_0", told))[:3], (held + told - first)[:3], atol=1e-9)
+    answers[:] = [bad, truth, good, truth, good, truth]
+    np.testing.assert_allclose(w.near.read(("block_0", told))[:3], (held + told - first)[:3], atol=1e-9)
+    assert w.near.count == dict(read=2, jump=3, lost=0)
+    answers[:] = [lambda r: None, truth] * 3
+    assert w.near.read(("block_0", told)) is None and w.near.count["lost"] == 3

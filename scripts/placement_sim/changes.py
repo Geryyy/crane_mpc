@@ -7,6 +7,8 @@ slew-fine: a small valve without dead zone beside the slew's main valve, for |u|
 seat: pads centre the block in the jaws; where it is follows from the tool, no reading in the jaws. Tool by the joints
     (as reported), or with
 tracker: by a total station on the site. A block's place, for the next one's target, is the last one before the jaws open.
+near-lidar FILE (--near-lidar): a second lidar on the telescope head or the gripper: block in the jaws and first block of
+    the wall in one scan, its place set against that one's; first blocks as before. Read again at the end of the entry.
 hang-drive: small cylinders across the two hanging links push the block onto its slot, from just before the stroke
     to load-off, by the place the tree has (joints x last reading, or the above); friction of their seals always.
 """
@@ -16,7 +18,7 @@ from actuation import stream
 
 GRIP_Z = 1.05  # = world.GRIP_Z
 
-NAMES = ("slew-fine", "seat", "tracker", "hang-drive")
+NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive")
 VALUES = {  # nominal; --change-set NAME=V
     # slew-fine, Rexroth 4WRPEH 6 (RE 29035), 4 l/min: hysteresis 0.2 %, zero 1 % ex works + 1 % per 40 K, 10 ms
     "range": 0.03,  # rad/s = 2.3 l/min
@@ -35,6 +37,14 @@ VALUES = {  # nominal; --change-set NAME=V
     "prism": 2.0e-3,  # m, sd per axis and placement
     "noise": 2.0e-3,  # m, sd per sample
     "latency_s": 0.083,
+    # near-lidar
+    "mount": 3.0e-3,  # m, sd per axis and wall: calibration to the head (gripper)
+    "turn": 2.0e-3,  # rad, sd per axis and wall, the same
+    "sway": 2.0e-3,  # rad, sd per axis and scan: attitude of the head as reported
+    "scale": 0.0,  # share of the Seyond's angle scale left in (perception.ANGLE_SCALE)
+    "prior": 15.0e-3,  # m, sd per axis: where the detector looks for the block in the jaws
+    "jump": 0.03,  # m, a reading further from the last one in the tool's frame is read again
+    "again": 0.01,  # m, miss taken out before the stroke
     # hang-drive
     "reach": 0.06,  # m at the block
     "speed": 0.02,  # m/s at the block
@@ -46,6 +56,7 @@ VALUES = {  # nominal; --change-set NAME=V
 
 def add_arguments(parser):
     parser.add_argument("--change", nargs="+", default=[], choices=NAMES, help=__doc__.split("\n\n")[1])
+    parser.add_argument("--near-lidar", metavar="JSON", help="--change near-lidar: where it sits (changes.NearLidar)")
     parser.add_argument("--change-set", nargs="+", default=[], metavar="NAME=V", help="value of a change (changes.VALUES)")
 
 
@@ -123,6 +134,98 @@ class Place:
             p = w.log[max(-len(w.log), -1 - self.lag)][13:16] + self.station + self.v["noise"] * self.rng.standard_normal(3)
             return np.r_[p + self.error, yaw]
         return np.r_[(p + R @ self.seat + self.error)[:2], p[2] - GRIP_Z, yaw]  # height as the tree has it
+
+
+class NearLidar:
+    """near-lidar: json {body: head | jaw, sensors: [4x4 body -> sensor], settings: detector's}."""
+
+    def __init__(self, options, world):
+        import json
+
+        import perception
+        from detector import Detector
+
+        self.w, self.v, self.rng = world, values(options), stream(options.seed, f"near {options.plan}")
+        with open(options.near_lidar) as f:
+            p = json.load(f)
+        self.body, self.sensors = p["body"], [np.array(x) for x in p["sensors"]]
+        self.lidar = perception.Perception(dict(angle_scale=self.v["scale"]), self.rng)
+        self.lidar.detector = Detector(options.detector, None, p["settings"])
+        self.wrong = [self.error(self.v["mount"], self.v["turn"]) for _ in self.sensors]
+        self.last, self.count = None, dict(read=0, jump=0, lost=0)
+
+    def error(self, shift, turn):
+        from scipy.spatial.transform import Rotation
+
+        t = np.eye(4)
+        t[:3, 3], t[:3, :3] = self.rng.normal(0, shift, 3), Rotation.from_rotvec(self.rng.normal(0, turn, 3)).as_matrix()
+        return t
+
+    def frame(self):
+        """Head (at the tip pivot) or tool as they stand, 4x4."""
+        import perception
+
+        w, t = self.w, np.eye(4)
+        if self.body == "head":
+            t[:3, :3] = perception._fk(w.plant.q, "TIP")[:3, :3]
+            t[:3, 3] = w.data.xanchor[w.model.dof_jntid[w.plant._dof[4]]] + w.offset
+        else:
+            R = w.data.xmat[w.tcp].reshape(3, 3)
+            t[:3, :3], t[:3, 3] = np.c_[np.cross(R[:, 1], -R[:, 2]), R[:, 1], -R[:, 2]], w.data.xpos[w.tcp] + w.offset
+        return t
+
+    def scan(self, ref):
+        """Block in the jaws less block `ref`, (x, y, z, yaw), by the sensor that sees more of both; None: not found."""
+        from detector import level, surface_distance
+
+        w, blocks, out = self.w, self.w.blocks, (0, None)
+        body = self.frame()
+        rails = [np.eye(4) for _ in range(4)]
+        for t, n in zip(rails, ("K9", "K10_left_rail", "K11", "K12_right_rail")):
+            b = w.data.body(n)
+            t[:3, :3], t[:3, 3] = b.xmat.reshape(3, 3), b.xpos + w.offset
+        k8 = np.eye(4)
+        k8[:3, :3], k8[:3, 3] = w.data.xmat[w.tcp].reshape(3, 3), w.data.xpos[w.tcp] + w.offset
+        sway = self.error(0.0, self.v["sway"])
+        for sensor, wrong in zip(self.sensors, self.wrong):
+            true, seen, found = body @ sensor, body @ sway @ wrong @ sensor, []
+            for b, mode in ((w.carried, "GRASPED"), (ref[0], "PLACED")):
+                at = w.block_pose(b) + np.r_[self.v["prior"] * self.rng.standard_normal(3), 0.01 * self.rng.standard_normal()] if mode == "GRASPED" else ref[1]
+                p = self.lidar._returns(w, {i: (x["pose"], x["size"]) for i, x in blocks.items()}, b, true, mode)
+                p = self.scaled(p) @ seen[:3, :3].T + seen[:3, 3]
+                near = (np.abs(surface_distance((p - w.block_pose(b)[:3]) @ level(w.block_pose(b))[:3, :3])) < 0.05).sum()
+                pose = self.lidar.detector(p, seen[:3, 3], dict(prior=level(at), mode=mode, k8=k8, rails=[(rails[0], rails[1]), (rails[2], rails[3])]))
+                found.append((near, pose))
+            if all(x is not None for _, x in found) and min(n for n, _ in found) > out[0]:
+                out = min(n for n, _ in found), found[0][1] - found[1][1], found[0][1], (seen @ np.linalg.inv(true)) @ k8
+        if out[1] is None:
+            return None
+        in_tool = out[3][:3, :3].T @ (out[2][:3] - out[3][:3, 3])
+        return out[1], in_tool
+
+    def scaled(self, p):
+        import perception
+
+        return perception._angle_scale(p, self.v["scale"]) if self.v["scale"] else p
+
+    def read(self, ref):
+        """Block in the jaws in K0 as told by the first block's refined pose; None: use the column's lidar."""
+        self.count["read"] += 1
+        for _ in range(3):
+            found = self.scan(ref)
+            if found is None:
+                self.count["lost"] += 1
+                continue
+            d, tool = found
+            jump = self.last is None or np.linalg.norm((tool - self.last)[:2]) > self.v["jump"]
+            self.last = tool
+            if jump:  # two alike in a row are believed, the first one too
+                self.count["jump"] += 1
+                continue
+            m = ref[1] + d
+            m[3] = ref[1][3] + (d[3] + np.pi / 2) % np.pi - np.pi / 2
+            return m
+        return None
 
 
 class HangDrive:

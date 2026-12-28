@@ -599,6 +599,8 @@ def main(argv=None) -> int:
         if world.place_of is not None:
             world.place_of.attached()
         first, seq.slot = len(world.log), slot
+        if world.near is not None:
+            world.near.last = None
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
         away = W.to_k0(A_w) - T[:2]  # off the face the block is set against; start, bridge: 0
         hold = options.release_along * away / max(np.hypot(*away), 1e-9) * (np.hypot(*away) > 0.01)

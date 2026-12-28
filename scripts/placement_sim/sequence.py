@@ -72,7 +72,7 @@ class Sequence:
 
     def __init__(self, world, moves, options, rng=None):
         self.w, self.mv, self.o, self.rng = world, moves, options, rng
-        self.place_of, self.drive = (getattr(world, k, None) for k in ("place_of", "drive"))  # --change
+        self.place_of, self.drive, self.near = (getattr(world, k, None) for k in ("place_of", "drive", "near"))  # --change
         self.sd = options.slow_down
         self.within = getattr(options, "in_air_exit", WITHIN)
         self.crane = getattr(options, "crane_settings", False)
@@ -201,6 +201,11 @@ class Sequence:
             m = d = None
             if "reading-exact" in self.levers:
                 m = w.block_pose(block)
+            elif self.near is not None and self.ref is not None and block == w.carried and not ground:
+                m = self.near.read(self.ref)
+                if m is not None:
+                    out.append(m)
+                    continue
             elif ref is not None:
                 d = w.perception.measure_relative(w, block, ref[0], cs, self.o.mount)
                 m = None if d is None else ref[1] + d
@@ -517,12 +522,15 @@ class Sequence:
         ev["steps"].append({"t0": t0, "t": self.w.t, "cmd": T[:2] + off, "meas": None})
         self.dz = T[:2] + off
         trim = "slew-trim" in self.levers
+        again = self.near is not None and self.ref is not None
         if np.hypot(*(A - T[:2])) < 0.01:  # course start or bridge: no face to hold
+            if again and (s := self.once_more(z, off)) is not None:
+                return s
             if trim:
                 self.trim_slew()
             return None
         off_b = np.zeros(2)
-        read = self.from_joints if self.crane else lambda s: self.measure(self.block, s)
+        read = self.from_joints if self.crane and not again else lambda s: self.measure(self.block, s)
         for _ in range(2):
             m0 = self.w.t
             meas = read(2.7)
@@ -539,12 +547,34 @@ class Sequence:
             ev["steps"].append(
                 {"t0": t0, "t": self.w.t, "cmd": T[:2] + off + off_b, "meas": None}
             )
+        if again and (s := self.once_more(z, off + off_b)) is not None:
+            return s
         if trim:
             self.trim_slew()
         m0 = self.w.t
         meas = read(0.5)
         ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
         self.dz = meas[:2] + off
+        return None
+
+    def once_more(self, z, off):
+        """--change near-lidar: read before the stroke, take the miss out, twice at most; against a face only beside it."""
+        T, A = self.T[:2], self.A
+        face = T - A
+        free = np.eye(2) if np.hypot(*face) < 0.01 else np.eye(2) - np.outer(face, face) / (face @ face)
+        for _ in range(2):
+            m0 = self.w.t
+            meas = self.measure(self.block, 0.5)
+            self.ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
+            miss = free @ (T - meas[:2])
+            if np.hypot(*miss) <= self.near.v["again"]:
+                break
+            off, t0 = off + miss, self.w.t
+            if (s := self.descend(T + off, z, fine=True)) is not None:
+                return s
+            self.ev["steps"].append({"t0": t0, "t": self.w.t, "cmd": T + off, "meas": None})
+        if free[0, 0] + free[1, 1] == 2.0:
+            self.dz = T + off
         return None
 
     def crane_went_on(self, state):
