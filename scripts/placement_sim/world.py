@@ -262,13 +262,14 @@ class World:
         self.imu = BoomImu(actuation.stream(options.seed, f"imu {options.plan}")) if "boom-imu" in levers else None
         self.slew_shut = False  # --lever slew-shut, during the stroke
         self.rail = None  # --lever slew-ideal while it acts: slew angle the column is held at
-        change, self.place_of, self.drive, self.near = getattr(options, "change", None) or (), None, None, None
+        change, self.place_of, self.drive, self.near, self.pads = getattr(options, "change", None) or (), None, None, None, None
         self.slew_gains = None
         given = getattr(options, "change_set", None) or []
         if change or given:
             import changes
 
             self.place_of = changes.Place(options, self) if {"seat", "tracker"} & set(change) else None
+            self.pads = self.place_of or (changes.Place(options, self) if "pads" in change else None)
             self.drive = changes.HangDrive(options, self) if "hang-drive" in change else None
             self.near = changes.NearLidar(options, self) if "near-lidar" in change else None
             if "slew-fine" in change or any(x.startswith("p=") for x in given):  # p, i alone: today's valve

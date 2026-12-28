@@ -611,8 +611,8 @@ def main(argv=None) -> int:
             if options.grasp_yaw_sd
             else options.grasp_yaw_mean
         )
-        if world.place_of is not None:
-            shift, turn = world.place_of.grasp()
+        if world.pads is not None:
+            shift, turn = world.pads.grasp()
             com = shift
         world.attach(
             block,

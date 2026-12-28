@@ -19,7 +19,7 @@ EXACT[3] = "lag_s=1e-6"
 def crane(*change, values=()):
     opts, (perc, el) = run_wall.arguments(["wall_2_1_store", *STATICS, *SLEW, "--crane-settings", "--idle-off", "--release-seq", "--change", *change, "--change-set", *EXACT, *values])
     w = world.World(opts, ["block_0"], [False], perc, el, None)
-    shift, turn = w.place_of.grasp() if w.place_of else (np.array([0.02, 0.01]), 0.0)
+    shift, turn = w.pads.grasp() if w.pads else (np.array([0.02, 0.01]), 0.0)
     w.attach("block_0", run_wall.transfer_start(opts, "c0_b0"), turn, shift, 0.0, shift)
     if w.place_of:
         w.place_of.attached()
@@ -155,3 +155,8 @@ def test_once_more_takes_the_miss_out_and_only_beside_a_face():
         seq.descend, seq.measure = descend, lambda b, s, block=block: np.r_[block, 0.65, 0.0]
         assert seq.once_more(0.65, np.zeros(2)) is None and len(went) == 1
         np.testing.assert_allclose(went[0] - [1.0, 0.0], np.array([-0.02, 0.03]) * free, atol=1e-12)
+
+
+def test_pads_centre_the_block_and_leave_the_reading_alone():
+    w = crane("pads")
+    assert np.allclose(w.hand_pos[:2], 0.0) and w.place_of is None
