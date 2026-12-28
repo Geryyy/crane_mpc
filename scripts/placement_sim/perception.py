@@ -526,6 +526,11 @@ class Perception:
             true_parent, believed_parent = _rz(q[0]), _rz(believed[0])
             if self.set_s and self._scale("mount"):
                 head = _transform(SET_S[0], Rotation.from_quat(SET_S[1]).as_matrix())
+                if self._scale("mount") != 1.0:  # that share of the way from set T
+                    told = _transform(*SEYOND)
+                    turn = Rotation.from_matrix(told[:3, :3].T @ head[:3, :3]).as_rotvec() * self._scale("mount")
+                    head = _transform(told[:3, 3] + self._scale("mount") * (head[:3, 3] - told[:3, 3]),
+                                      told[:3, :3] @ Rotation.from_rotvec(turn).as_matrix())
                 true_nominal = _transform(*KONSOLE) @ head
         elif mount == "tip":
             nominal = _tip_mount()

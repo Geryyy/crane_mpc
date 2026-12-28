@@ -9,6 +9,8 @@ seat: pads centre the block in the jaws; where it is follows from the tool, no r
 tracker: by a total station on the site. A block's place, for the next one's target, is the last one before the jaws open.
 near-lidar FILE (--near-lidar): a second lidar on the telescope head or the gripper: block in the jaws and first block of
     the wall in one scan, its place set against that one's; first blocks as before. Read again at the end of the entry.
+reread: today's lidar reads the block once more at the end of the entry, the miss is taken out (software).
+two-reads: every reading in the air is the mean of two; a miss up to 3 cm still passes after the last pass (software).
 hang-drive: small cylinders across the two hanging links push the block onto its slot, from just before the stroke
     to load-off, by the place the tree has (joints x last reading, or the above); friction of their seals always.
 """
@@ -18,7 +20,7 @@ from actuation import stream
 
 GRIP_Z = 1.05  # = world.GRIP_Z
 
-NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive")
+NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive", "reread", "two-reads")
 VALUES = {  # nominal; --change-set NAME=V
     # slew-fine, Rexroth 4WRPEH 6 (RE 29035), 4 l/min: hysteresis 0.2 %, zero 1 % ex works + 1 % per 40 K, 10 ms
     "range": 0.03,  # rad/s = 2.3 l/min
@@ -43,8 +45,8 @@ VALUES = {  # nominal; --change-set NAME=V
     "sway": 2.0e-3,  # rad, sd per axis and scan: attitude of the head as reported
     "scale": 0.0,  # share of the Seyond's angle scale left in (perception.ANGLE_SCALE)
     "prior": 15.0e-3,  # m, sd per axis: where the detector looks for the block in the jaws
+    "carry": 5.0e-3,  # m, sd per axis: joints' repeat between the second block's flight and the top one's
     "jump": 0.03,  # m, a reading further from the last one in the tool's frame is read again
-    "again": 0.01,  # m, miss taken out before the stroke
     # hang-drive
     "reach": 0.06,  # m at the block
     "speed": 0.02,  # m/s at the block
@@ -153,6 +155,7 @@ class NearLidar:
         self.lidar.detector = Detector(options.detector, None, p["settings"])
         self.wrong = [self.error(self.v["mount"], self.v["turn"]) for _ in self.sensors]
         self.last, self.count = None, dict(read=0, jump=0, lost=0)
+        self.hold, self.kept, self.alone, self.drift = p.get("hold_first", False), [], False, np.zeros(4)
         self.log = []  # per scan: t, read less true of the difference (x, y, z, yaw), taken
 
     def error(self, shift, turn):
@@ -174,6 +177,17 @@ class NearLidar:
             R = w.data.xmat[w.tcp].reshape(3, 3)
             t[:3, :3], t[:3, 3] = np.c_[np.cross(R[:, 1], -R[:, 2]), R[:, 1], -R[:, 2]], w.data.xpos[w.tcp] + w.offset
         return t
+
+    def held(self, first, ref):
+        """json hold_first: the first block is read while it stands alone (second block still up in the air), kept
+        in K0 by the joints and carried to every later scan by them; top blocks: `carry` more error."""
+        w = self.w
+        now = np.r_[w.fk_tcp()[0] - w.data.xpos[w.tcp] - w.offset, 0.0]  # joints less true
+        if self.alone:
+            self.kept.append(first + now)
+        if not self.kept:
+            return first
+        return np.mean(self.kept, axis=0) - now + self.drift
 
     def scan(self, ref):
         """Block in the jaws less block `ref`, (x, y, z, yaw), by the sensor that sees more of both; None: not found."""
@@ -198,7 +212,8 @@ class NearLidar:
                 pose = self.lidar.detector(p, seen[:3, 3], dict(prior=level(at), mode=mode, k8=k8, rails=[(rails[0], rails[1]), (rails[2], rails[3])]))
                 found.append((near, pose))
             if all(x is not None for _, x in found) and min(n for n, _ in found) > out[0]:
-                out = min(n for n, _ in found), found[0][1] - found[1][1], found[0][1], (seen @ np.linalg.inv(true)) @ k8
+                first = self.held(found[1][1], ref) if self.hold else found[1][1]
+                out = min(n for n, _ in found), found[0][1] - first, found[0][1], (seen @ np.linalg.inv(true)) @ k8
         if out[1] is None:
             return None
         in_tool = out[3][:3, :3].T @ (out[2][:3] - out[3][:3, 3])

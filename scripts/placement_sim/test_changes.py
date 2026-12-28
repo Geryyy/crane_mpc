@@ -122,3 +122,36 @@ def test_near_lidar_gives_the_block_against_the_first_one_and_drops_a_single_jum
     assert w.near.count == dict(read=2, jump=3, lost=0)
     answers[:] = [lambda r: None, truth] * 3
     assert w.near.read(("block_0", told)) is None and w.near.count["lost"] == 3
+
+
+def test_mount_scale_goes_from_the_told_head_to_the_true_one():
+    perception = pytest.importorskip("perception")
+    cs, at = dict(q=np.zeros(8), slew_direction=0), {}
+    for s in (0.3, 1.0):
+        p = perception.Perception(dict(mount=s, encoder_scale=0, direction=0), 0, set_s=True)
+        p.mount_error["column"] = (np.zeros(3), np.zeros(3))
+        true, told = p._sensor_poses(cs, "column")
+        at[s] = np.linalg.inv(told) @ true
+    turn = lambda T: np.arccos((np.trace(T[:3, :3]) - 1) / 2)  # noqa: E731
+    np.testing.assert_allclose(at[0.3][:3, 3], 0.3 * at[1.0][:3, 3], atol=1e-6)
+    assert turn(at[0.3]) == pytest.approx(0.3 * turn(at[1.0])) and np.linalg.norm(at[1.0][:3, 3]) > 0.01
+
+
+def test_once_more_takes_the_miss_out_and_only_beside_a_face():
+    from types import SimpleNamespace
+
+    import sequence
+
+    for A, free in (((1.0, 0.0), [1, 1]), ((1.1, 0.0), [0, 1])):
+        w = SimpleNamespace(t=0.0)
+        seq = sequence.Sequence(w, None, SimpleNamespace(slow_down=1, plan="p", change=["reread"]))
+        seq.T, seq.A, seq.block, seq.ev = np.array([1.0, 0.0, 0.3]), np.array(A), "b", {"steps": [{}]}
+        block, went = np.array([1.02, -0.03]), []
+
+        def descend(xy, z, fine=False, block=block, went=went):
+            block += np.asarray(xy) - (went[-1] if went else [1.0, 0.0])
+            went.append(np.asarray(xy))
+
+        seq.descend, seq.measure = descend, lambda b, s, block=block: np.r_[block, 0.65, 0.0]
+        assert seq.once_more(0.65, np.zeros(2)) is None and len(went) == 1
+        np.testing.assert_allclose(went[0] - [1.0, 0.0], np.array([-0.02, 0.03]) * free, atol=1e-12)

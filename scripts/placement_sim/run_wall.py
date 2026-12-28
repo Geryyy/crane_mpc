@@ -375,6 +375,7 @@ def arguments(argv):
         "(lidar reads the true block). Real: slew-trim (slew brought within 1 mrad of its goal before the stroke), "
         "slew-shut (no slew command in the stroke), boom-imu (boom-true with the link IMUs' error)",
     )
+    parser.add_argument("--second-pitch", type=float, metavar="M", help="second block aimed at this distance from the first (plans: 0.89); f_seat_* stay against the plan's")
     changes.add_arguments(parser)
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
@@ -583,6 +584,9 @@ def main(argv=None) -> int:
                 "absolute_position": item.get("fallback_absolute_position"),
                 **item,
             }
+        if options.second_pitch and slot == "c0_b1" and "offset" in item:
+            o = np.asarray(item["offset"], float)
+            item = {**item, "offset": (o * options.second_pitch / np.hypot(*o[:2])).tolist()}
         T_w, yaw_w, A_w, previous_next = targets(item, previous, placed)
         previous = previous_next
         if options.tree_heights is not None:
@@ -624,6 +628,7 @@ def main(argv=None) -> int:
         first, seq.slot = len(world.log), slot
         if world.near is not None:
             world.near.last, world.near.log = None, []
+            world.near.drift = np.r_[world.near.v["carry"] * world.near.rng.standard_normal(3), 0.0] * (slot == "c1_b0")
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
         away = W.to_k0(A_w) - T[:2]  # off the face the block is set against; start, bridge: 0
         hold = options.release_along * away / max(np.hypot(*away), 1e-9) * (np.hypot(*away) > 0.01)

@@ -23,6 +23,7 @@ from world import GRIP_Z, LOG, PLANNED, LoadOff, Track, wrap
 
 WITHIN = 0.03  # m, in-air exit; run_wall --in-air-exit
 REFLY = 0.02  # m short along the entry
+AGAIN = 0.01  # m, --change near-lidar, reread: miss taken out before the stroke
 HEIGHT_BAND = 0.20  # m, in-air height gate
 SETTLE_TIMEOUT = 60.0  # s
 LIFT_SD = 3.0  # subtree_lift: slow_down x3
@@ -65,7 +66,7 @@ def release_seq(options):
 
 
 class Sequence:
-    levers = ()
+    levers = change = ()
     in_hand = left = None  # last offset read in the jaws; pose believed when they opened
     slot = None  # run_wall's, for --gate-as-field
     reads_high = 0.0  # m, --tree-heights without --detector
@@ -80,6 +81,7 @@ class Sequence:
         heights = getattr(options, "tree_heights", None)
         self.reads_high = heights["reading_high_m"] if heights and not getattr(options, "detector", None) else 0.0
         self.levers = getattr(options, "lever", None) or ()
+        self.change = getattr(options, "change", None) or ()
         self.told_error = stream(options.seed, f"told {options.plan}") if self.statics else None
         self.tol = 0.05  # rad (m), ex_goal_tolerance; lifts 0.20, entry 0.02
         self.sd_fine = self.sd * (FINE_PACE.get(options.plan, 1.0) if self.crane else 1.0)
@@ -254,7 +256,7 @@ class Sequence:
         p, R = self.w.fk_tcp()
         return np.r_[p + R @ self.in_hand[0], self.in_hand[1] + np.arctan2(R[1, 0], R[0, 0])]
 
-    def measure_in_hand(self, block, window):
+    def measure_in_hand(self, block, window, again=False):
         """SubTreeMeasureInHand: one scan gives the block in the TCP frame, the joints carry it."""
         end = self.w.t + SCAN_S
         while True:
@@ -266,6 +268,10 @@ class Sequence:
                     raise
         p, R = self.w.fk_tcp()
         self.in_hand = R.T @ (m[:3] - p), m[3] - np.arctan2(R[1, 0], R[0, 0])
+        if "two-reads" in self.change and not again:
+            c, yaw = self.in_hand
+            self.measure_in_hand(block, 0.1, again=True)
+            self.in_hand = (c + self.in_hand[0]) / 2, yaw + wrap(self.in_hand[1] - yaw, np.pi) / 2
         return self.from_joints(window)
 
     def from_joints(self, window):
@@ -397,6 +403,8 @@ class Sequence:
         if not clear:
             return self.early_contact()
         self.phase("entry")
+        if self.near is not None:
+            self.near.alone = False
         if self.entry() is not None:
             return self.early_contact()
         self.phase("stroke")
@@ -433,6 +441,8 @@ class Sequence:
         self.execute(plan)
         self.settle(0.05, 2.7)
         self.phase("approach")
+        if self.near is not None:
+            self.near.alone = self.slot == "c0_b1"  # first block still without a neighbour
         if "slew-ideal" in self.levers:
             w.rail_slew(True)
         if not ev.get("retry"):
@@ -467,7 +477,7 @@ class Sequence:
             ev["passes"].append((m0, w.t, meas, A - meas[:2]))
             if self.crane and z_wp - meas[2] >= HEIGHT_BAND:
                 raise PlaceFailed("in-air height")
-            if np.hypot(*(A - meas[:2])) >= self.within:
+            if np.hypot(*(A - meas[:2])) >= (WITHIN if "two-reads" in self.change else self.within):
                 raise PlaceFailed("in-air final miss")
         self.off = off
         ev["within"] = ev["passes"][-1]
@@ -522,7 +532,7 @@ class Sequence:
         ev["steps"].append({"t0": t0, "t": self.w.t, "cmd": T[:2] + off, "meas": None})
         self.dz = T[:2] + off
         trim = "slew-trim" in self.levers
-        again = self.near is not None and self.ref is not None
+        again = "reread" in self.change or (self.near is not None and self.ref is not None)
         if np.hypot(*(A - T[:2])) < 0.01:  # course start or bridge: no face to hold
             if again and (s := self.once_more(z, off)) is not None:
                 return s
@@ -530,7 +540,7 @@ class Sequence:
                 self.trim_slew()
             return None
         off_b = np.zeros(2)
-        read = self.from_joints if self.crane and not again else lambda s: self.measure(self.block, s)
+        read = self.from_joints if self.crane and (not again or self.near is None) else lambda s: self.measure(self.block, s)
         for _ in range(2):
             m0 = self.w.t
             meas = read(2.7)
@@ -558,7 +568,7 @@ class Sequence:
         return None
 
     def once_more(self, z, off):
-        """--change near-lidar: read before the stroke, take the miss out, twice at most; against a face only beside it."""
+        """--change near-lidar, reread: read before the stroke, take the miss out, twice at most; against a face only beside it."""
         T, A = self.T[:2], self.A
         face = T - A
         free = np.eye(2) if np.hypot(*face) < 0.01 else np.eye(2) - np.outer(face, face) / (face @ face)
@@ -567,7 +577,7 @@ class Sequence:
             meas = self.measure(self.block, 0.5)
             self.ev["steps"][-1].update(meas=meas, tm=self.w.t, m0=m0)
             miss = free @ (T - meas[:2])
-            if np.hypot(*miss) <= self.near.v["again"]:
+            if np.hypot(*miss) <= AGAIN:
                 break
             off, t0 = off + miss, self.w.t
             if (s := self.descend(T + off, z, fine=True)) is not None:
