@@ -1,0 +1,90 @@
+import argparse
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("mujoco")
+world = pytest.importorskip("world")
+run_wall = pytest.importorskip("run_wall")
+from test_actuation import built  # noqa: E402
+from test_world import STATICS  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+SLEW = ["--slew-one", str(HERE / "slew_one_valve_1118.json")]
+EXACT = [f"{k}=0" for k in ("zero", "hysteresis", "gain_error", "lag_s", "seat", "seat_yaw", "joints", "station", "prism", "noise", "angle", "latency_s")]
+EXACT[3] = "lag_s=1e-6"
+
+
+def crane(*change, values=()):
+    opts, (perc, el) = run_wall.arguments(["wall_2_1_store", *STATICS, *SLEW, "--crane-settings", "--idle-off", "--release-seq", "--change", *change, "--change-set", *EXACT, *values])
+    w = world.World(opts, ["block_0"], [False], perc, el, None)
+    shift, turn = w.place_of.grasp() if w.place_of else (np.array([0.02, 0.01]), 0.0)
+    w.attach("block_0", run_wall.transfer_start(opts, "c0_b0"), turn, shift, 0.0, shift)
+    if w.place_of:
+        w.place_of.attached()
+    w.controller(False)
+    return w
+
+
+def turn(w, s):
+    for _ in range(int(round(s / 0.01))):
+        w.tick()
+
+
+def test_fine_valve_fills_a_chamber_at_any_small_command_and_holds_at_zero():
+    small, zero = np.array([3e-4, 0, 0, 0, 0]), np.zeros(5)
+    model = lambda: argparse.Namespace(dof_solref=np.zeros((1, 2)), dof_solimp=np.zeros((1, 5)), dof_damping=np.zeros(1),  # noqa: E731
+                                       dof_frictionloss=np.zeros(1), opt=argparse.Namespace(timestep=5e-4))
+    both = [built(*SLEW, plant=argparse.Namespace(model=model(), _planned_dof=np.array([0]))) for _ in range(2)]
+    from changes import FineValve
+
+    a, today = both
+    a.fine = FineValve(argparse.Namespace(seed=0, change_set=EXACT), a.dt, 1.0 / 386.0)
+    rise = {}
+    for x in both:
+        x.reset()
+        start = x.pa
+        for _ in range(int(0.05 / x.dt)):
+            x.step(small, zero)
+        rise[x is a] = x.pa - start
+    assert rise[True] == pytest.approx(a.p["chamber_stiffness"] * 3e-4 * 0.05, rel=0.02) and rise[False] == 0.0
+    pa = a.pa
+    for _ in range(50):
+        a.step(zero, zero)
+    assert a.pa == pa  # seat valve
+    fast = np.array([0.1, 0, 0, 0, 0])  # main valve: same inflow once it is open
+    for x in both:
+        for _ in range(int(1.0 / x.dt)):
+            x.step(fast, zero)
+    assert a.q_in == pytest.approx(today.q_in) and a.q_in > 0.05
+
+
+def test_driven_links_put_the_block_where_they_are_told_and_let_go():
+    w = crane("hang-drive", values=["seals=0"])
+    turn(w, 5.0)
+    start, pivot = w.block_pose("block_0"), w.data.xanchor[w.model.dof_jntid[w.drive.dof[0]]].copy()
+    w.drive.on(start[:2] + [0.03, -0.02], lambda: w.block_pose("block_0"))
+    turn(w, 6.0)
+    now = w.block_pose("block_0")
+    np.testing.assert_allclose(now[:2] - start[:2], [0.03, -0.02], atol=2e-3)
+    np.testing.assert_allclose(w.data.xanchor[w.model.dof_jntid[w.drive.dof[0]]][:2], pivot[:2], atol=2e-3)  # the crane stays
+    np.testing.assert_allclose(w.drive.shift, [0.03, -0.02], atol=4e-3)  # stiffness as worked out
+    w.drive.off()
+    turn(w, 40.0)
+    np.testing.assert_allclose(w.block_pose("block_0")[:2], start[:2], atol=4e-3)
+    assert not np.any(w.data.xfrc_applied)
+
+
+def test_tracked_block_is_the_true_one_and_the_joints_miss_what_they_do_not_see():
+    w = crane("seat", "tracker")
+    turn(w, 3.0)
+    np.testing.assert_allclose(w.place_of.block(), w.block_pose("block_0"), atol=1e-3)
+    assert np.allclose(w.hand_pos[:2], 0.0)  # pads: centred
+    w = crane("seat")
+    turn(w, 3.0)
+    miss = w.place_of.block() - w.block_pose("block_0")
+    tool = w.fk_tcp()[0] - w.data.xpos[w.tcp] - w.offset  # as reported less true
+    lean = 0.95 * (w.fk_tcp()[1][:2, 2] - w.data.xmat[w.tcp].reshape(3, 3)[:2, 2])
+    np.testing.assert_allclose(miss[:2], (tool[:2] + lean), atol=4e-3)
+    assert 5e-3 < np.hypot(*miss[:2]) < 0.1

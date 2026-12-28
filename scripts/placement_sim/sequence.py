@@ -72,6 +72,7 @@ class Sequence:
 
     def __init__(self, world, moves, options, rng=None):
         self.w, self.mv, self.o, self.rng = world, moves, options, rng
+        self.place_of, self.drive = (getattr(world, k, None) for k in ("place_of", "drive"))  # --change
         self.sd = options.slow_down
         self.within = getattr(options, "in_air_exit", WITHIN)
         self.crane = getattr(options, "crane_settings", False)
@@ -180,6 +181,8 @@ class Sequence:
         targets), reads absolute (n_abs). `--statics`: in the truck's frame, as the FK; the height
         error of the block in the jaws not with `ground`.
         """
+        if self.place_of is not None and block == self.w.carried and not ground:
+            return self.from_joints(window)
         if self.crane and block == self.w.carried and not ground and window > 0.1:
             return self.measure_in_hand(block, window)
         w, out = self.w, []
@@ -241,6 +244,8 @@ class Sequence:
 
     def by_joints(self):
         """Block in the jaws, (x, y, z, yaw): TCP x the last offset read."""
+        if self.place_of is not None:
+            return self.place_of.block()
         p, R = self.w.fk_tcp()
         return np.r_[p + R @ self.in_hand[0], self.in_hand[1] + np.arctan2(R[1, 0], R[0, 0])]
 
@@ -260,6 +265,12 @@ class Sequence:
 
     def from_joints(self, window):
         """MeasureBlockFromGripper: TCP x the last in-hand offset, mean over `window` s at 10 Hz."""
+        if self.place_of is not None:  # --change seat, tracker
+            out = []
+            for _ in range(int(round(window / 0.1))):
+                self.run(0.1)
+                out.append(self.place_of.block())
+            return np.mean(out, axis=0)
         c, yaw = self.in_hand
         out = []
         for _ in range(int(round(window / 0.1))):
@@ -546,9 +557,14 @@ class Sequence:
 
     def stroke(self):
         """SubTreeTouchdownStroke: straight down to place_z - 0.20 until load-off."""
-        T = self.T
+        T, q0 = self.T, self.w.q
+        if self.drive is not None:  # --change hang-drive: block onto its slot, then down
+            self.drive.on(T[:2], self.by_joints)
+            self.run(6.0, lambda: self.drive.miss < 2e-3)
+            self.settle(0.05, 0.5)
+            q0 = self.mv._hung(self.w.q)
         traj = self.mv.grip(
-            self.w.q,
+            q0,
             np.r_[self.dz, T[2] - 0.20],
             self.tool_yaw,
             gt_descend,
@@ -562,6 +578,8 @@ class Sequence:
         self.w.slew_shut = "slew-shut" in self.levers
         state = self.execute(traj, watch, linger=10.0)
         self.w.slew_shut = False
+        if self.drive is not None:
+            self.drive.off()
         if getattr(self.o, "gate_as_field", None) is not None:
             self.ev["gate"].append(f"{state or 'timeout'} {1e3 * watch.lowest:.0f}")
         if state in ("landed", "early"):
@@ -622,6 +640,8 @@ class Sequence:
         self.lift(loaded=False, off_after=seq is not None)
         self.phase("refine")
         self.ev["refine"] = self.measure(self.block, 0.1)
+        if self.place_of is not None:  # where the tool had it when the jaws opened; height read
+            self.ev["refine"][[0, 1, 3]] = self.left[[0, 1, 3]]
         self.ev["truth"] = self.w.block_pose(self.block)
         self.ev["t_refine"] = self.w.t
         self.phase("done")

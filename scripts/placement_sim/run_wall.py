@@ -28,6 +28,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wire_chain"))
 
 import actuation  # noqa: E402
+import changes  # noqa: E402
 import harness  # noqa: E402
 import passive  # noqa: E402
 import replay  # noqa: E402
@@ -356,6 +357,7 @@ def arguments(argv):
         "(lidar reads the true block). Real: slew-trim (slew brought within 1 mrad of its goal before the stroke), "
         "slew-shut (no slew command in the stroke), boom-imu (boom-true with the link IMUs' error)",
     )
+    changes.add_arguments(parser)
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
     passive.add_arguments(parser)
@@ -577,17 +579,25 @@ def main(argv=None) -> int:
         if offsets is not None:
             com = offsets[slots.index(slot)]
             shift = shift + com
+        turn = (
+            rng["yaw"].normal(options.grasp_yaw_mean, options.grasp_yaw_sd)
+            if options.grasp_yaw_sd
+            else options.grasp_yaw_mean
+        )
+        if world.place_of is not None:
+            shift, turn = world.place_of.grasp()
+            com = shift
         world.attach(
             block,
             transfer_start(options, slot),
-            rng["yaw"].normal(options.grasp_yaw_mean, options.grasp_yaw_sd)
-            if options.grasp_yaw_sd
-            else options.grasp_yaw_mean,
+            turn,
             shift,
             rng["tilt"].normal(0.0, options.grasp_tilt_sd),
             com,
             depth.get(slot),
         )
+        if world.place_of is not None:
+            world.place_of.attached()
         first, seq.slot = len(world.log), slot
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
         away = W.to_k0(A_w) - T[:2]  # off the face the block is set against; start, bridge: 0

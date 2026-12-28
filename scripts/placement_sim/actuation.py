@@ -845,6 +845,11 @@ class SlewOne:
         self.model.dof_damping[self.dof] = p["damping"]
         self.model.dof_solref[self.dof] = (2.0 * self.model.opt.timestep, 1.0)  # as Ring
         self.model.dof_solimp[self.dof, :2] = 0.9999
+        self.fine = None
+        if "slew-fine" in (getattr(options, "change", None) or ()):
+            from changes import FineValve
+
+            self.fine = FineValve(options, self.dt, self.current["outlet_table"][1][0] / self.flows[0][1][2])
         self.reset()
 
     def __getattr__(self, name):
@@ -873,6 +878,8 @@ class SlewOne:
         self.i, self.open_s = abs(sp), 1.0 if sp else 0.0  # valve current / 3.03, time since the opening
         p = (0.0 if tau is None else float(np.asarray(tau, float).reshape(len(AXES))[0])) + self.p["zero"]
         self.pressures(max(p, 0.0), max(-p, 0.0))
+        if self.fine is not None:
+            self.fine.reset()
 
     def pressures(self, a, b) -> None:
         """Chambers over the tank's pressure, N m, and the friction they work against."""
@@ -899,11 +906,18 @@ class SlewOne:
         self.side = side
         return d if self.since >= self.n_open else 0.0
 
-    def chambers(self, sp, dq) -> None:
+    def chambers(self, sp, dq, u=0.0) -> None:
         p, k = self.p, self.p["chamber_stiffness"]
         d = self.valve(sp)
         if d == 0.0:
             self.q_in, self.i, self.open_s = 0.0, 0.0, 0.0
+            if self.fine is not None:
+                v = self.fine.step(u, self.pa - self.pb - p["zero"])
+                left = np.exp(-k * self.fine.back * abs(v) * self.dt)
+                if v > 0.0:
+                    self.pa, self.pb = self.pa + k * v * self.dt, p["tank"] + left * (self.pb - p["tank"])
+                elif v < 0.0:
+                    self.pa, self.pb = p["tank"] + left * (self.pa - p["tank"]), self.pb - k * v * self.dt
         else:
             wide = (self.by_current if self.current else self.by_lag)(d)
             left = np.exp(-k * p["outlet"] * wide * self.dt)
@@ -935,6 +949,7 @@ class SlewOne:
 
     def step(self, u, dq) -> np.ndarray:
         self.inner.step(self.layer.command(u), dq)
-        self.chambers(self.sp(float(u[0])), float(dq[0]))
+        u = float(u[0])
+        self.chambers(self.sp(u if self.fine is None else self.fine.main(u)), float(dq[0]), u)
         self.out()
         return self.inner.tau.copy()
