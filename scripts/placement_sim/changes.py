@@ -24,7 +24,7 @@ VALUES = {  # nominal; --change-set NAME=V
     "hysteresis": 0.1e-3,  # rad/s, full width
     "gain_error": 0.05,  # sd over walls, map refitted
     "lag_s": 0.02,
-    "p": 0.07, "i": 0.0, "damp": 0.0,  # 1/s, 1/s^2, rad/s per N m of the pressure torque's fast part
+    "p": 0.5, "i": 0.05, "damp": 2e-6,  # seeds 10 to 14; 1/s, 1/s^2, rad/s per N m of the pressure torque's fast part
     "wash_s": 3.0,  # s, slow part taken out of the pressure feedback
     # seat, per grasp
     "seat": 2.0e-3,  # m, sd per axis
