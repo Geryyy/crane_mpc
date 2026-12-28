@@ -119,6 +119,8 @@ class Clutter:
 
 
 class Detector:
+    by_view = False  # --clutter-by-view: donor scan by the view of each reading, not of the pickup
+
     def __init__(self, folder, clutter=None, settings=None, leave_out=()):
         folder = Path(folder)
         self.core = load_core(str(next(folder.glob("_core*.so"))))

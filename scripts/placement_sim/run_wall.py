@@ -334,6 +334,24 @@ def arguments(argv):
         "crane's lidar as truth and holds that day's already",
     )
     parser.add_argument(
+        "--lidar-map",
+        type=Path,
+        metavar="NPZ",
+        help="column lidar's measured angle map (one redraw per seed) with its slew scale and residual, in "
+        "place of the angle scale and the drawn distortion; needs --lidar-true setS",
+    )
+    parser.add_argument(
+        "--clutter-by-view",
+        action="store_true",
+        help="--detector: clutter from the recorded scans closest in view at each reading; off: at the pickup, kept",
+    )
+    parser.add_argument(
+        "--stud-friction",
+        type=float,
+        metavar="MU",
+        help="friction of the blocks' studs in the recesses (default: as the faces); caught at a flank a block stays",
+    )
+    parser.add_argument(
         "--encoder-step",
         type=float,
         metavar="RAD",
@@ -395,6 +413,8 @@ def arguments(argv):
             raise SystemExit("--statics: 18 Nov plans only")
         if (s["lidar_frame"], s["K_BOOM_scale"], s["TELE_scale"]) != ("truck", 1.0, 1.0):
             raise SystemExit("--statics: lidar_frame truck and spring scales 1 only")
+    if options.lidar_map is not None and (options.lidar_true != "setS" or options.mount != "column"):
+        raise SystemExit("--lidar-map: needs --lidar-true setS, column lidar")
     if options.lidar_height_once and (options.statics is None or options.mount != "column"):
         raise SystemExit("--lidar-height-once: needs --statics, column lidar")
     if options.gate_as_field is not None:
@@ -518,6 +538,8 @@ def main(argv=None) -> int:
         if options.lidar_true:
             extra["set_s"] = True
         lidar = perception.configure(scales or None, rng["perception"], **extra)
+        if options.lidar_map:
+            lidar.map = perception.AngleMap(options.lidar_map, lidar.seed)
         if options.lidar_height_once:
             lidar.height = lidar.height_line()
         lidar.encoder_step = options.encoder_step
@@ -526,6 +548,7 @@ def main(argv=None) -> int:
 
             settings = {k: json.loads(v) for k, v in (s.split("=") for s in options.detector_set)}
             lidar.detector = Detector(options.detector, options.detector_clutter, settings)
+            lidar.detector.by_view = options.clutter_by_view
     plan = yaml.safe_load(PLANS.read_text())["wall_plans"][options.plan]
     items = plan["sequence"]
     blocks = [plan["block_bindings"][it["id"]] for it in items]
