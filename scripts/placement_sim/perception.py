@@ -769,7 +769,7 @@ class Perception:
                 at = _apply(place, origin + dirs[near] * r[:, None])
                 r = np.where(D.surface_distance(at) < D.CLUTTER_REACH, np.inf, r)
                 table = self.detector.clutter
-                if getattr(jaws, "donor", None) is None:  # one per grasp
+                if self.detector.by_view or getattr(jaws, "donor", None) is None:  # one per grasp
                     pick = zlib.crc32(f"{self.seed}/{bid}/clutter".encode()) % D.DONORS
                     jaws.donor = table.candidates(pose, origin)[pick]
                 clutter = table.place(pose, origin, jaws.rails, jaws.donor)

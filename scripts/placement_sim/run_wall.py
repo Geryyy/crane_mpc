@@ -340,6 +340,11 @@ def arguments(argv):
         "place of the angle scale and the drawn distortion; needs --lidar-true setS",
     )
     parser.add_argument(
+        "--clutter-by-view",
+        action="store_true",
+        help="--detector: clutter from the recorded scans closest in view at each reading; off: at the pickup, kept",
+    )
+    parser.add_argument(
         "--encoder-step",
         type=float,
         metavar="RAD",
@@ -535,6 +540,7 @@ def main(argv=None) -> int:
 
             settings = {k: json.loads(v) for k, v in (s.split("=") for s in options.detector_set)}
             lidar.detector = Detector(options.detector, options.detector_clutter, settings)
+            lidar.detector.by_view = options.clutter_by_view
     plan = yaml.safe_load(PLANS.read_text())["wall_plans"][options.plan]
     items = plan["sequence"]
     blocks = [plan["block_bindings"][it["id"]] for it in items]
