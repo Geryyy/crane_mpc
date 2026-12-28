@@ -153,6 +153,7 @@ class NearLidar:
         self.lidar.detector = Detector(options.detector, None, p["settings"])
         self.wrong = [self.error(self.v["mount"], self.v["turn"]) for _ in self.sensors]
         self.last, self.count = None, dict(read=0, jump=0, lost=0)
+        self.log = []  # per scan: t, read less true of the difference (x, y, z, yaw), taken
 
     def error(self, shift, turn):
         from scipy.spatial.transform import Rotation
@@ -217,11 +218,15 @@ class NearLidar:
                 self.count["lost"] += 1
                 continue
             d, tool = found
+            miss = d - (self.w.block_pose(self.w.carried) - self.w.block_pose(ref[0]))
+            miss[3] = (miss[3] + np.pi / 2) % np.pi - np.pi / 2
+            self.log.append([self.w.t, *miss, 0.0])
             jump = self.last is None or np.linalg.norm((tool - self.last)[:2]) > self.v["jump"]
             self.last = tool
             if jump:  # two alike in a row are believed, the first one too
                 self.count["jump"] += 1
                 continue
+            self.log[-1][-1] = 1.0
             m = ref[1] + d
             m[3] = ref[1][3] + (d[3] + np.pi / 2) % np.pi - np.pi / 2
             return m

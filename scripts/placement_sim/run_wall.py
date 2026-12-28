@@ -600,7 +600,7 @@ def main(argv=None) -> int:
             world.place_of.attached()
         first, seq.slot = len(world.log), slot
         if world.near is not None:
-            world.near.last = None
+            world.near.last, world.near.log = None, []
         ref = item.get("relative_to_world_model") if "absolute_position" not in item else None
         away = W.to_k0(A_w) - T[:2]  # off the face the block is set against; start, bridge: 0
         hold = options.release_along * away / max(np.hypot(*away), 1e-9) * (np.hypot(*away) > 0.01)
@@ -624,6 +624,8 @@ def main(argv=None) -> int:
         if depth:
             row["hang_mm"] = 1e3 * depth[slot]
         row.update(budget(ev, world.log[first:], T, yaw, A, u))
+        if options.trace and world.near is not None:
+            trace[f"{slot}_near"] = np.array(world.near.log)
         if options.trace and "t_stroke" in ev and "t_lo" in ev and ev["steps"]:  # none: re-entry met something
             log = np.asarray(world.log[first:])
             trace[f"{slot}_log"] = log[log[:, 0] >= ev["steps"][-1]["t"]].astype(np.float32)
