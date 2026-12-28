@@ -263,12 +263,15 @@ class World:
         self.slew_shut = False  # --lever slew-shut, during the stroke
         self.rail = None  # --lever slew-ideal while it acts: slew angle the column is held at
         change, self.place_of, self.drive = getattr(options, "change", None) or (), None, None
-        if change:
+        self.slew_gains = None
+        given = getattr(options, "change_set", None) or []
+        if change or given:
             import changes
 
             self.place_of = changes.Place(options, self) if {"seat", "tracker"} & set(change) else None
             self.drive = changes.HangDrive(options, self) if "hang-drive" in change else None
-            self.slew_gains = changes.values(options) if "slew-fine" in change else None
+            if "slew-fine" in change or any(x.startswith("p=") for x in given):  # p, i alone: today's valve
+                self.slew_gains = changes.values(options)
         name = lambda kind, n: mj.mj_name2id(m, kind, n)  # noqa: E731
         self.mount = name(mj.mjtObj.mjOBJ_BODY, PAYLOAD_MOUNT_LINK)
         self.tcp = name(mj.mjtObj.mjOBJ_BODY, TCP_BODY)
@@ -512,7 +515,7 @@ class World:
         )
         if getattr(self.options, "boom_i", None) is not None:
             self.chain.loop._i[1] = self.options.boom_i  # crane 16/18 Nov: 0.05, yaml 0.1
-        if getattr(self, "slew_gains", None):  # --change slew-fine
+        if self.slew_gains is not None:
             self.chain.loop._p[0], self.chain.loop._i[0] = self.slew_gains["p"], self.slew_gains["i"]
         self.chain.actuator.reset(tau=p.h_eff)
         if self.sensed is not None:  # filter settled at the new pose
