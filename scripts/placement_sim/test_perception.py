@@ -231,3 +231,29 @@ def test_encoder_step_is_behind_the_last_move(step, left):
     for d in (1.0, -1.0):
         read = lidar.measure_block(WORLD, "target", state(direction=d), "column")
         assert np.arctan2(read[1], read[0]) - np.arctan2(y, x) == pytest.approx(d * left, abs=1e-8)
+
+
+@pytest.fixture
+def lidar_map(tmp_path):
+    h, v = np.radians(np.arange(-57, 17, 1.0)), np.radians(np.arange(-55, 51, 5.0))
+    H, V = np.meshgrid(h, v, indexing="ij")
+    one = dict(dh=-16e-3 * H + 2e-3 * np.sin(9 * H), dv=3e-3 * np.cos(5 * V), dr=0.01 * np.sin(4 * H))
+    draws = {f"{k}_draws": np.stack([x, 0.5 * x]) for k, x in one.items()}
+    path = tmp_path / "map.npz"
+    np.savez(path, h=h, v=v, **one, **draws, encoder_scale=-6e-3, encoder_scale_draws=[-6e-3, 0.0],
+             residual_rad=1.8e-3)
+    return path
+
+
+def test_angle_map_round_trip_and_reported_block(lidar_map):
+    m = P.AngleMap(lidar_map)
+    p = np.random.default_rng(0).uniform((3, -3, -4), (8, 3, 1), (500, 3))
+    np.testing.assert_allclose(m.true(m.reported(p)), p, atol=1e-7)
+    assert np.linalg.norm(m.reported(p) - p, axis=1).max() > 0.02
+    assert P.AngleMap(lidar_map, 1).encoder_scale == 0.0 and P.AngleMap(lidar_map, 3).encoder_scale == 0.0
+    block = {"target": WORLD["target"]}  # with rays and without: the same block, reported alike
+    still = dict(OFF, mount=1.0, encoder_scale=1.0)
+    exact, rays = P.Perception(still, 0, set_s=True), P.Perception(dict(still, noise=1e-3), 0, set_s=True)
+    exact.map = rays.map = m
+    a, b = (q.measure_block(block, "target", state(), "column") for q in (exact, rays))
+    np.testing.assert_allclose(a[:3], b[:3], atol=0.012)  # box fit of a bent block
