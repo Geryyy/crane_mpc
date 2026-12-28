@@ -10,6 +10,8 @@ tracker: by a total station on the site. A block's place, for the next one's tar
 near-lidar FILE (--near-lidar): a second lidar on the telescope head or the gripper: block in the jaws and first block of
     the wall in one scan, its place set against that one's; first blocks as before. Read again at the end of the entry.
 pads: the jaws' centring pads of `seat` alone: block centred with their play, read as before.
+long-read, with tracker: pads centre across the jaws' axis only (on the long sides); along the block it sits as gripped,
+    known from one reading of the column's lidar, the first in the air.
 reread: today's lidar reads the block once more at the end of the entry, the miss is taken out (software).
 two-reads: every reading in the air is the mean of two; a miss up to 3 cm still passes after the last pass (software).
 hang-drive: small cylinders across the two hanging links push the block onto its slot, from just before the stroke
@@ -21,7 +23,7 @@ from actuation import stream
 
 GRIP_Z = 1.05  # = world.GRIP_Z
 
-NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive", "pads", "reread", "two-reads")
+NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive", "pads", "long-read", "reread", "two-reads")
 VALUES = {  # nominal; --change-set NAME=V
     # slew-fine, Rexroth 4WRPEH 6 (RE 29035), 4 l/min: hysteresis 0.2 %, zero 1 % ex works + 1 % per 40 K, 10 ms
     "range": 0.03,  # rad/s = 2.3 l/min
@@ -111,13 +113,22 @@ class Place:
         self.rng = stream(options.seed, f"seat {options.plan}")
         self.station = self.v["station"] * self.rng.standard_normal(3)
         self.lag = int(round(self.v["latency_s"] / 0.01))
+        self.long, self.along = "long-read" in options.change, 0.0  # reading error along the block, m; None: not read yet
 
-    def grasp(self):
+    def read(self, m):
+        """long-read: the column's reading (x, y, ..) of the block in the jaws sets its place along itself."""
+        x, y, _, yaw = self.w.block_pose(self.w.carried)
+        self.along = float((m[:2] - (x, y)) @ (np.cos(yaw), np.sin(yaw)))
+
+    def grasp(self, shift=(0.0, 0.0)):
         """(x, y) and turn of a new block in the jaws; its errors, drawn per grasp."""
         r, v = self.rng, self.v
         seat, turn = v["seat"] * r.standard_normal(2), v["seat_yaw"] * r.standard_normal()
         own = r.standard_normal(3) * (v["prism"] if self.tracked else v["joints"])
         self.error, self.turn = np.r_[seat, 0.0] + own, turn
+        if self.long:
+            seat, self.along, self.error = np.array([shift[0], seat[1]]), None, own
+            self.across = float(self.v["seat"] * r.standard_normal())
         return seat, turn
 
     def attached(self):
@@ -134,6 +145,9 @@ class Place:
         yaw = self.yaw + np.arctan2(R[1, 0], R[0, 0])
         if self.tracked:
             p = w.log[max(-len(w.log), -1 - self.lag)][13:16] + self.station + self.v["noise"] * self.rng.standard_normal(3)
+            if self.long:
+                c, s = np.cos(yaw), np.sin(yaw)
+                p = p + (self.along or 0.0) * np.array([c, s, 0.0]) + self.across * np.array([-s, c, 0.0])
             return np.r_[p + self.error, yaw]
         return np.r_[(p + R @ self.seat + self.error)[:2], p[2] - GRIP_Z, yaw]  # height as the tree has it
 

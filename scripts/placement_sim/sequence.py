@@ -184,6 +184,12 @@ class Sequence:
         error of the block in the jaws not with `ground`.
         """
         if self.place_of is not None and block == self.w.carried and not ground:
+            if self.place_of.along is None:  # long-read: once per grasp
+                known, self.place_of = self.place_of, None
+                try:
+                    known.read(self.measure(block, 0.1))
+                finally:
+                    self.place_of = known
             return self.from_joints(window)
         if self.crane and block == self.w.carried and not ground and window > 0.1:
             return self.measure_in_hand(block, window)

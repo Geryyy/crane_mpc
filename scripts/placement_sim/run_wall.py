@@ -612,7 +612,7 @@ def main(argv=None) -> int:
             else options.grasp_yaw_mean
         )
         if world.pads is not None:
-            shift, turn = world.pads.grasp()
+            shift, turn = world.pads.grasp(shift)
             com = shift
         world.attach(
             block,

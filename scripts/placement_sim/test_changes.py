@@ -157,6 +157,16 @@ def test_once_more_takes_the_miss_out_and_only_beside_a_face():
         np.testing.assert_allclose(went[0] - [1.0, 0.0], np.array([-0.02, 0.03]) * free, atol=1e-12)
 
 
+def test_long_read_takes_the_place_along_the_block_from_one_reading():
+    w = crane("tracker", "long-read")
+    turn(w, 3.0)
+    p, true = w.place_of, w.block_pose("block_0")
+    assert p.along is None
+    axis = np.array([np.cos(true[3]), np.sin(true[3])])
+    p.read(np.r_[true[:2] + 0.03 * axis + 0.05 * np.array([-axis[1], axis[0]]), 0.0, 0.0])
+    np.testing.assert_allclose((p.block() - true)[:2], 0.03 * axis, atol=1e-3)
+
+
 def test_pads_centre_the_block_and_leave_the_reading_alone():
     w = crane("pads")
     assert np.allclose(w.hand_pos[:2], 0.0) and w.place_of is None
