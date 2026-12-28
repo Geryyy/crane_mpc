@@ -224,6 +224,8 @@ class Sequence:
                     m[2] += self.reads_high
                     if block == w.carried and not ground:
                         m[2] += self.statics["in_jaw_lidar_height_error_m"]
+                if "one-scan" in self.change and self.ref is not None and m is not None and block == w.carried and not ground:
+                    m = self.against_first(m, cs)
             if self.o.measure == "relative" and not ground and m is not None:
                 self.ev["n_abs" if d is None else "n_rel"] += 1
             if m is not None:
@@ -236,6 +238,17 @@ class Sequence:
         if block == self.w.carried and not ground:
             out[:2] += radial(w.fk_tcp()[0][:2]).T @ self.bias
         return out
+
+    def against_first(self, m, cs):
+        """--change one-scan: reading m of the block in the jaws, set against the first block's in the same scan; height kept."""
+        w, (first, pose) = self.w, self.ref
+        k8, rails = w.tool_frames()
+        told = w.to_truck(pose, back=True) if self.statics else pose
+        seen = w.perception.measure_block(w, first, {**cs, "request": dict(prior=level(told), mode="PLACED", k8=k8, rails=rails)}, self.o.mount)
+        if seen is None:
+            return m
+        d = m - (w.to_truck(seen) if self.statics else seen)
+        return np.r_[pose[:2] + d[:2], m[2], pose[3] + wrap(d[3], np.pi)]
 
     def request(self, block, fk):
         """What the tree tells the detector: the block's pose by the joints and the last offset read in the
@@ -453,13 +466,19 @@ class Sequence:
         z_wp = T[2] + 0.75
         if self.o.absolute_placement:
             off = -(radial(A).T @ g)  # FK + pickup offset, no in-air loop
+            if self.in_hand is not None:  # the pickup's offset turns with the tool, as the tree carries it
+                R = w.fk_tcp()[1]
+                a = self.tool_yaw - np.arctan2(R[1, 1], R[0, 1])
+                c, s = np.cos(a), np.sin(a)
+                off = -(np.array([[c, -s], [s, c]]) @ (R @ self.in_hand[0])[:2])
         if self.descend(A + off, z_wp) is not None:
             return False
         within = self.o.absolute_placement
         if within:  # observe only, for the budget terms
-            m0 = w.t
+            m0, pickup = w.t, self.in_hand
             meas = self.measure(self.block, 2.7)
             ev["passes"].append((m0, w.t, meas, A - meas[:2]))
+            self.in_hand = pickup if pickup is not None else self.in_hand
         for k in range(1, 1 if within else 5):
             m0 = w.t
             meas = self.measure(self.block, 2.7)

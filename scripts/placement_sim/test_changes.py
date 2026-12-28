@@ -170,3 +170,16 @@ def test_long_read_takes_the_place_along_the_block_from_one_reading():
 def test_pads_centre_the_block_and_leave_the_reading_alone():
     w = crane("pads")
     assert np.allclose(w.hand_pos[:2], 0.0) and w.place_of is None
+
+
+def test_one_scan_drops_what_both_readings_have_in_common():
+    from types import SimpleNamespace
+
+    import sequence
+
+    first, held, wrong = np.array([5.0, 1.0, -0.8, 0.2]), np.array([5.1, 2.0, 0.1, 0.25]), np.array([0.03, -0.02, 0.0, 0.01])
+    w = SimpleNamespace(tool_frames=lambda: (None, None), perception=SimpleNamespace(measure_block=lambda w, b, cs, mount: first + wrong))
+    seq = sequence.Sequence(w, None, SimpleNamespace(slow_down=1, plan="p", mount="column", change=["one-scan"]))
+    told = first + [0.01, 0.0, 0.0, 0.0]
+    seq.ref = "block_0", told
+    np.testing.assert_allclose(seq.against_first(held + wrong, {}), np.r_[(held + told - first)[:2], held[2], 0.25], atol=1e-12)

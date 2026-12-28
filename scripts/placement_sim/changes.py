@@ -12,6 +12,8 @@ near-lidar FILE (--near-lidar): a second lidar on the telescope head or the grip
 pads: the jaws' centring pads of `seat` alone: block centred with their play, read as before.
 long-read, with tracker: pads centre across the jaws' axis only (on the long sides); along the block it sits as gripped,
     known from one reading of the column's lidar, the first in the air.
+one-scan: today's lidar finds the block in the jaws and the first block in the same scan, at every reading; their difference is
+    set on the first block's place as read after its release (software). First blocks as before.
 reread: today's lidar reads the block once more at the end of the entry, the miss is taken out (software).
 two-reads: every reading in the air is the mean of two; a miss up to 3 cm still passes after the last pass (software).
 hang-drive: small cylinders across the two hanging links push the block onto its slot, from just before the stroke
@@ -23,7 +25,7 @@ from actuation import stream
 
 GRIP_Z = 1.05  # = world.GRIP_Z
 
-NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive", "pads", "long-read", "reread", "two-reads")
+NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive", "pads", "long-read", "one-scan", "reread", "two-reads")
 VALUES = {  # nominal; --change-set NAME=V
     # slew-fine, Rexroth 4WRPEH 6 (RE 29035), 4 l/min: hysteresis 0.2 %, zero 1 % ex works + 1 % per 40 K, 10 ms
     "range": 0.03,  # rad/s = 2.3 l/min
