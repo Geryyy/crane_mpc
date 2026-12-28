@@ -291,6 +291,9 @@ class World:
             1  # broadphase filters by body
         )
         m.geom_friction[on[0]] = (MU, 0.005, 1e-4)
+        if (mu := getattr(options, "stud_friction", None)) is not None:
+            studs = [g for g in np.r_[on, self.hand_geoms, *self.hand_sets] if m.geom_type[int(g)] == mj.mjtGeom.mjGEOM_MESH]
+            m.geom_friction[np.unique(studs).astype(int), 0] = mu
         m.geom_solref[on[0]] = SOLREF
         self.mount_inertial = (
             m.body_mass[self.mount],

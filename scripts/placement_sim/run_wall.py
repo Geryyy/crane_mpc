@@ -345,6 +345,12 @@ def arguments(argv):
         help="--detector: clutter from the recorded scans closest in view at each reading; off: at the pickup, kept",
     )
     parser.add_argument(
+        "--stud-friction",
+        type=float,
+        metavar="MU",
+        help="friction of the blocks' studs in the recesses (default: as the faces); caught at a flank a block stays",
+    )
+    parser.add_argument(
         "--encoder-step",
         type=float,
         metavar="RAD",
