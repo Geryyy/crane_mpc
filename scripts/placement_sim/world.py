@@ -245,6 +245,8 @@ class World:
             mujoco_plant.with_scenery = original
         p, mj, m = self.plant, self.plant._mj, self.plant.model
         self.mj, self.model, self.data = mj, m, p.data
+        if getattr(options, "no_creep", False):  # MuJoCo's soft friction lets a pushed block creep
+            m.opt.noslip_iterations, m.opt.impratio = 10, 10.0
         tilt = getattr(options, "truck_pitch", 0.0), getattr(options, "truck_roll", 0.0)
         if any(tilt):  # static truck tilt: the ground stays K0's xy plane
             m.opt.gravity[:] = passive.gravity(*tilt, np.linalg.norm(m.opt.gravity))
