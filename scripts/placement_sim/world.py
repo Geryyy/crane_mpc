@@ -263,7 +263,7 @@ class World:
         self.slew_shut = False  # --lever slew-shut, during the stroke
         self.rail = None  # --lever slew-ideal while it acts: slew angle the column is held at
         change, self.place_of, self.drive, self.near, self.pads = getattr(options, "change", None) or (), None, None, None, None
-        self.slew_gains = None
+        self.slew_gains = self.mpc = None
         given = getattr(options, "change_set", None) or []
         if change or given:
             import changes
@@ -711,8 +711,10 @@ class World:
             if k == 0.0:
                 self.fade = None
         q, dq = self.feedback()
-        q_ref, dq_ref, _ = self.track.sample(self.t)
-        _, dq_next, eff_next = self.track.sample(self.t + h)
+        mpc = self.mpc if self.mpc is not None and self.mpc.on else None
+        track = self.track if mpc is None else mpc.update(self, q, dq)
+        q_ref, dq_ref, _ = track.sample(self.t)
+        _, dq_next, eff_next = track.sample(self.t + h)
         if self.jtc_on:
             u = chain.loop.step(
                 q_ref,
@@ -725,6 +727,8 @@ class World:
             u = np.zeros(len(PLANNED))
         if self.slew_shut:
             u[0] = 0.0
+        if mpc is not None:
+            mpc.record(self, u)
         if getattr(self.options, "act_descent", False):
             chain.actuator.observe_load(self.load / self.payload if self.payload else None)
         if self.springs is not None:

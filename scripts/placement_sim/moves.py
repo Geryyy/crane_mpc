@@ -127,7 +127,7 @@ class Moves:
         payload = self.payload
         if com is not None:  # crane_planning a2b.py: a point mass
             payload = Payload(MASS, com, np.zeros((3, 3)), True)
-        plan = self.planner.plan(
+        plan = self.plan = self.planner.plan(
             start,
             goal,
             tool_yaw,

@@ -158,16 +158,22 @@ class Sequence:
 
     def settle(self, bound, hold_s):
         """Wait for max |dq tip, tilt| <= bound over hold_s, JTC holding."""
+        self.calm(bound, hold_s)
+
+    def calm(self, bound, hold_s, after=-np.inf):
+        """`settle`, not before `after`, the plan's end."""
         since = [self.w.t]
 
         def calm():
+            if self.w.mpc is not None and self.w.mpc.on and (why := self.w.mpc.stopped(self.w.t)):
+                raise PlaceFailed(why)
             if np.abs(self.w.plant.dq[[4, 5]]).max() > bound or (
                 self.crane and np.abs(self.w.feedback()[1]).max() > RECOVER_RATE
             ):
                 since[0] = self.w.t
-            return self.w.t - since[0] >= hold_s and not (self.crane and self.off_goal(0.10))
+            return self.w.t - since[0] >= hold_s and self.w.t >= after and not (self.crane and self.off_goal(0.10))
 
-        ok = self.run(SETTLE_TIMEOUT, calm)
+        ok = self.run(max(after - self.w.t, 0.0) + SETTLE_TIMEOUT, calm)
         self.ev["settle_timeouts"] += not ok
         if self.crane and not ok:
             raise PlaceFailed("settle")
@@ -455,8 +461,7 @@ class Sequence:
             if not self.crane:
                 raise
             raise PlaceFailed(f"planner: {why}") from why
-        self.execute(plan)
-        self.settle(0.05, 2.7)
+        self.transfer(plan)
         self.phase("approach")
         if "slew-ideal" in self.levers:
             w.rail_slew(True)
@@ -504,6 +509,31 @@ class Sequence:
         ev["within"] = ev["passes"][-1]
         ev["wp_cmd"] = self.cmds[-1][1]
         return True
+
+    def transfer(self, plan):
+        """Loaded transfer and settle wait. mpc-transfer: horizons drive until the gate of WaitForMoveComplete, then controller off."""
+        w, mpc, times, q, dq, eff = self.w, self.w.mpc, *plan
+        move = {"t0": w.t, "settled": False, "why": "", "com": w.model.body_ipos[w.mount].copy(), "law": self.mv.plan.timing.s}
+        self.ev.setdefault("transfers", []).append(move)
+        try:
+            if mpc is None:
+                self.execute(plan)
+                self.settle(0.05, 2.7)
+            else:
+                self.run(WAIT_S)
+                w.controller(True)
+                w.go(times, q[:, PLANNED], dq[:, PLANNED], eff[:, PLANNED])  # goal and end; the horizons are what the JTC plays
+                mpc.start(w, self.told)
+                self.calm(0.05, 2.7, w.track.end)
+            move["settled"] = True
+        except PlaceFailed as why:
+            move["why"] = str(why)
+            raise
+        finally:
+            move.update(end=w.track.end, t1=w.t)
+            if mpc is not None:
+                mpc.on, move["mpc"] = False, mpc.count
+                w.controller(False)
 
     def pickup_offset(self):
         """Grasp offset at pickup, lidar - FK TCP, in the radial/tangential frame.

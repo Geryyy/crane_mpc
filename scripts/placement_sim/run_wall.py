@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wire_chain"))
 import actuation  # noqa: E402
 import changes  # noqa: E402
 import harness  # noqa: E402
+import mpc  # noqa: E402
 import passive  # noqa: E402
 import replay  # noqa: E402
 import springs  # noqa: E402
@@ -376,6 +377,7 @@ def arguments(argv):
         "slew-shut (no slew command in the stroke), boom-imu (boom-true with the link IMUs' error)",
     )
     parser.add_argument("--second-pitch", type=float, metavar="M", help="second block aimed at this distance from the first (plans: 0.89); f_seat_* stay against the plan's")
+    parser.add_argument("--transfer-log", action="store_true", help="<out>_transfer.json, .npz: every loaded transfer (mpc.transfers)")
     changes.add_arguments(parser)
     harness.add_arguments(parser)
     actuation.add_arguments(parser)
@@ -438,6 +440,8 @@ def arguments(argv):
         if not options.idle_off or seq is None or options.measure != "absolute":
             raise SystemExit("--crane-settings: needs --idle-off, --release-seq, --measure absolute")
         options.boom_i = 0.05
+    elif "mpc-transfer" in options.change:
+        raise SystemExit("--change mpc-transfer: needs --crane-settings")
     if options.lidar_true and (
         options.lidar_tf_nominal or options.mount != "column" or options.perception != "perception"
     ):
@@ -570,11 +574,13 @@ def main(argv=None) -> int:
     ]
     world = W.World(options, blocks, recessed, perception, elastic, rng["bias"])
     moves = Moves(options)
+    if "mpc-transfer" in options.change:
+        world.mpc = mpc.Mpc(options, moves)
     seq = Sequence(world, moves, options, rng["pickup"])
     started, rows, placed, previous = time.perf_counter(), [], {}, None
     true_placed = {}  # slot -> (plan item, true world pose): what a block really seats on
     slots, refined = [it["id"] for it in items], {}  # refined: K0 refine pose per slot
-    trace = {}
+    trace, flown, tracks = {}, {}, {}
     offsets = None if options.in_hand_offset is None else in_hand_offsets(options, len(items))
     depth = dict(zip(slots, hangs(options, slots))) if options.statics else {}
     for item, block in zip(items, blocks):
@@ -651,6 +657,9 @@ def main(argv=None) -> int:
         if depth:
             row["hang_mm"] = 1e3 * depth[slot]
         row.update(budget(ev, world.log[first:], T, yaw, A, u))
+        if options.transfer_log:
+            flown[slot], logs = mpc.transfers(ev, world.log[first:], W.LOG, moves.model, W.MASS)
+            tracks.update({f"{slot}_{k}": x.astype(np.float32) for k, x in enumerate(logs)})
         if options.trace and world.near is not None:
             trace[f"{slot}_near"] = np.array(world.near.log)
         if options.trace and "t_stroke" in ev and "t_lo" in ev and ev["steps"]:  # none: re-entry met something
@@ -703,6 +712,10 @@ def main(argv=None) -> int:
         )
     if options.trace:
         np.savez_compressed(out.with_suffix(".npz"), **trace)
+    if options.transfer_log:
+        name = str(out.with_suffix("")) + "_transfer"
+        Path(name + ".json").write_text(json.dumps(flown))
+        np.savez_compressed(name, **tracks)
     print(f"-> {out}")
     return (
         0 if all(r["status"] == "ok" for r in rows) and len(rows) == len(items) else 1

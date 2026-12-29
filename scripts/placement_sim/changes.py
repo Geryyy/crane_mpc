@@ -16,6 +16,7 @@ one-scan: today's lidar finds the block in the jaws and the first block in the s
     set on the first block's place as read after its release (software). First blocks as before.
 reread: today's lidar reads the block once more at the end of the entry, the miss is taken out (software).
 two-reads: every reading in the air is the mean of two; a miss up to 3 cm still passes after the last pass (software).
+mpc-transfer: the deployed MPC drives the loaded transfer and its settle wait (mpc.py; software).
 hang-drive: small cylinders across the two hanging links push the block onto its slot, from just before the stroke
     to load-off, by the place the tree has (joints x last reading, or the above); friction of their seals always.
 """
@@ -25,7 +26,7 @@ from actuation import stream
 
 GRIP_Z = 1.05  # = world.GRIP_Z
 
-NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive", "pads", "long-read", "one-scan", "reread", "two-reads")
+NAMES = ("slew-fine", "seat", "tracker", "near-lidar", "hang-drive", "pads", "long-read", "one-scan", "reread", "two-reads", "mpc-transfer")
 VALUES = {  # nominal; --change-set NAME=V
     # slew-fine, Rexroth 4WRPEH 6 (RE 29035), 4 l/min: hysteresis 0.2 %, zero 1 % ex works + 1 % per 40 K, 10 ms
     "range": 0.03,  # rad/s = 2.3 l/min
@@ -51,6 +52,9 @@ VALUES = {  # nominal; --change-set NAME=V
     "scale": 0.0,  # share of the Seyond's angle scale left in (perception.ANGLE_SCALE)
     "prior": 15.0e-3,  # m, sd per axis: where the detector looks for the block in the jaws
     "jump": 0.03,  # m, a reading further from the last one in the tool's frame is read again
+    # mpc-transfer
+    "wire_s": 0.06,  # s, measurement to JTC, wire_chain --latency of issue 304
+    "sway_noise": 1.0,  # x noise and zero of tip and tilt (mpc.Sway)
     # hang-drive
     "reach": 0.06,  # m at the block
     "speed": 0.02,  # m/s at the block
